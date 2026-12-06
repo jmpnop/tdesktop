@@ -14,6 +14,8 @@
 #include "data/data_poll.h" // PollData/PollAnswer for poll create/vote/results
 #include "api/api_editing.h" // Api::EditCaption for edit_message_caption
 #include "data/components/factchecks.h" // Data::Factchecks::save for save_fact_check
+#include "main/main_account.h"
+#include "main/main_domain.h"
 
 namespace MCP {
 
@@ -3176,6 +3178,196 @@ QJsonObject Server::toolSaveFactCheck(const QJsonObject &args) {
 			done(value);
 		});
 	});
+}
+
+// ===== ACCOUNTS =====
+
+namespace {
+
+// How long switch_account waits for MCP to rebind and the chat list to load.
+constexpr auto kAccountSwitchTimeoutMs = 15000;
+
+// "@username", or "id:<user id>" for an account without one.
+[[nodiscard]] QString AccountName(not_null<Main::Session*> session) {
+	const auto user = session->user();
+	const auto username = user->username();
+	return username.isEmpty()
+		? u"id:"_q + QString::number(peerToUser(user->id).bare)
+		: '@' + username;
+}
+
+// Keeps the country code's first digit and the last four.
+[[nodiscard]] QString MaskedPhone(const QString &phone) {
+	if (phone.size() <= 5) {
+		return phone.isEmpty() ? QString() : u"+"_q + phone;
+	}
+	return u"+"_q
+		+ phone.left(1)
+		+ QString(phone.size() - 5, QChar(0x2022))
+		+ phone.right(4);
+}
+
+[[nodiscard]] QJsonObject AccountJson(
+		int index,
+		not_null<Main::Account*> account,
+		Main::Session *bound) {
+	auto result = QJsonObject{
+		{ "index", index },
+		{ "active", &Core::App().domain().active() == account.get() },
+		{ "signed_in", account->sessionExists() },
+	};
+	if (!account->sessionExists()) {
+		result["mcp_bound"] = false;
+		return result;
+	}
+	const auto session = &account->session();
+	const auto user = session->user();
+	result["user_id"] = QString::number(peerToUser(user->id).bare);
+	result["username"] = user->username();
+	result["account"] = AccountName(session);
+	result["name"] = user->name();
+	result["phone"] = MaskedPhone(user->phone());
+	result["test_mode"] = session->isTestMode();
+	result["mcp_bound"] = (session == bound);
+	return result;
+}
+
+} // namespace
+
+QString Server::boundAccountName() const {
+	return _session ? AccountName(_session) : QString();
+}
+
+QJsonObject Server::toolListAccounts(const QJsonObject &args) {
+	Q_UNUSED(args);
+	auto accounts = QJsonArray();
+	auto index = 0;
+	for (const auto &account : Core::App().domain().orderedAccounts()) {
+		accounts.append(AccountJson(++index, account, _session));
+	}
+	return QJsonObject{
+		{ "success", true },
+		{ "accounts", accounts },
+		{ "count", accounts.size() },
+		{ "mcp_account", boundAccountName() },
+	};
+}
+
+QJsonObject Server::toolSwitchAccount(const QJsonObject &args) {
+	auto &domain = Core::App().domain();
+	const auto ordered = domain.orderedAccounts();
+	const auto value = args["account"];
+
+	// An integer up to the number of accounts is an index from
+	// list_accounts; anything else names a user id or a username.
+	auto target = (Main::Account*)nullptr;
+	const auto text = value.isString()
+		? value.toString().trimmed()
+		: QString::number(int64Arg(value));
+	auto number = false;
+	const auto id = text.toLongLong(&number);
+	if (number && id >= 1 && id <= qint64(ordered.size())) {
+		target = ordered[id - 1];
+	} else {
+		const auto username = text.startsWith('@') ? text.mid(1) : text;
+		for (const auto &account : ordered) {
+			if (!account->sessionExists()) {
+				continue;
+			}
+			const auto user = account->session().user();
+			if ((number && peerToUser(user->id).bare == uint64(id))
+				|| (!number
+					&& !username.isEmpty()
+					&& !user->username().compare(
+						username,
+						Qt::CaseInsensitive))) {
+				target = account;
+				break;
+			}
+		}
+	}
+
+	const auto valid = [&] {
+		auto list = QJsonArray();
+		auto index = 0;
+		for (const auto &account : ordered) {
+			list.append(AccountJson(++index, account, _session));
+		}
+		return list;
+	};
+	if (!target) {
+		return toolError(
+			QString("No account matches '%1'").arg(text),
+			QJsonObject{ { "accounts", valid() } });
+	}
+	if (!target->sessionExists()) {
+		return toolError(
+			"That account is not signed in",
+			QJsonObject{ { "accounts", valid() } });
+	}
+
+	const auto session = &target->session();
+	const auto already = (&domain.active() == target)
+		&& (_session == session);
+	if (&domain.active() != target) {
+		domain.activate(target);
+	} else if (_session != session) {
+		// Already shown in the window but MCP is elsewhere; activating
+		// again would fire nothing, so bind directly.
+		setSession(session);
+	}
+
+	// Activating fires activeSessionValue, which rebinds MCP to the new
+	// session and rebuilds its components on the next event loop pass.
+	// Wait for that, and for the chat list to finish loading, so the reply
+	// describes the account callers will now be talking to.
+	const auto ready = [&] {
+		return (_session == session)
+			&& _sessionComponentsInitialized
+			&& session->data().chatsList()->loaded();
+	};
+	if (!ready()) {
+		auto loop = QEventLoop();
+		auto poll = QTimer();
+		QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
+			if (ready()) {
+				loop.quit();
+			}
+		});
+		poll.start(50);
+		auto timeout = QTimer();
+		timeout.setSingleShot(true);
+		QObject::connect(&timeout, &QTimer::timeout, &loop, [&] {
+			loop.quit();
+		});
+		timeout.start(kAccountSwitchTimeoutMs);
+		const auto alive = QPointer<Server>(this);
+		loop.exec(QEventLoop::ExcludeUserInputEvents);
+		if (!alive) {
+			return QJsonObject{
+				{ "success", false },
+				{ "error", u"Server shut down during the switch"_q },
+			};
+		}
+	}
+	if (_session != session) {
+		return toolError(QString(
+			"Switched the window to %1, but MCP is still bound to %2"
+			).arg(AccountName(session), boundAccountName()));
+	}
+
+	auto index = 0;
+	for (auto i = 0; i != int(ordered.size()); ++i) {
+		if (ordered[i] == target) {
+			index = i + 1;
+		}
+	}
+	auto result = AccountJson(index, target, _session);
+	result["success"] = true;
+	result["switched"] = !already;
+	result["chat_count"] = session->data().chatsList()->indexed()->size();
+	result["chats_loaded"] = session->data().chatsList()->loaded();
+	return result;
 }
 
 } // namespace MCP

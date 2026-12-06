@@ -523,35 +523,17 @@ void Application::run() {
 		DEBUG_LOG(("MCP: Server started (transport: %1)"
 			).arg(hasMcpStdioFlag ? "stdio" : "ipc"));
 
+		// MCP is bound to the active account's session and follows it: the
+		// value fires now, on every switch, and when the active account's
+		// session is created or destroyed. It used to also bind whichever
+		// account had a session first, which could be one the window wasn't
+		// showing.
 		domain().activeSessionValue(
 		) | rpl::on_next([=](Main::Session *session) {
 			if (session && _mcpServer) {
 				_mcpServer->setSession(session);
 			} else if (!session && _mcpServer) {
 				_mcpServer->clearSession();
-			}
-		}, _lifetime);
-
-		// Once the domain has started, bind to whichever account already has a
-		// session and follow future session changes for each account.
-		(
-			domain().activeValue(
-			) | rpl::to_empty | rpl::filter([=] {
-				return domain().started();
-			}) | rpl::take(1)
-		) | rpl::on_next([=] {
-			for (const auto &[index, account] : domain().accounts()) {
-				if (auto *existingSession = account->maybeSession()) {
-					if (_mcpServer && !_mcpServer->hasSession()) {
-						_mcpServer->setSession(existingSession);
-					}
-				}
-				account->sessionValue(
-				) | rpl::on_next([this](Main::Session *session) {
-					if (session && _mcpServer && !_mcpServer->hasSession()) {
-						_mcpServer->setSession(session);
-					}
-				}, _lifetime);
 			}
 		}, _lifetime);
 
