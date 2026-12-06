@@ -1630,6 +1630,8 @@ void Server::initializeToolHandlers() {
 	_toolHandlers["set_channel_in_news"] = [this](const QJsonObject &args) { return toolSetChannelInNews(args); };
 	_toolHandlers["join_channel"] = [this](const QJsonObject &args) { return toolJoinChannel(args); };
 	_toolHandlers["get_staking_info"] = [this](const QJsonObject &args) { return toolGetStakingInfo(args); };
+	_toolHandlers["get_bot_profile_widget"] = [this](const QJsonObject &args) { return toolGetBotProfileWidget(args); };
+	_toolHandlers["set_bot_settings"] = [this](const QJsonObject &args) { return toolSetBotSettings(args); };
 
 	// VOICE TOOLS
 	_toolHandlers["transcribe_voice"] = [this](const QJsonObject &args) { return toolTranscribeVoice(args); };

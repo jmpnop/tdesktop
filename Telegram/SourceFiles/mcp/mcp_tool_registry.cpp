@@ -5308,6 +5308,28 @@ void Server::registerTools() {
 			{"for_news", QJsonObject{{"type", "boolean"}, {"description", "Join for News"}}}
 		}}, {"required", QJsonArray{"channel_id"}}}},
 		Tool{"get_staking_info", "Read TON staking: APR, staked, available and pending nanotons, when the round closes, and whether deposits are open. Staking itself is signed by the wallet in the app; this tool only reads.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{}}}},
+		Tool{"get_bot_profile_widget", "Read a bot's profile widget: its query flags, payload size and its public and chat data. The widget's HTML is bot code and is never returned or run.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
+			{"bot_id", QJsonObject{{"type", "integer"}, {"description", "The bot"}}},
+			{"refresh", QJsonObject{{"type", "boolean"}, {"description", "Fetch the public data from Telegram again"}}}
+		}}, {"required", QJsonArray{"bot_id"}}}},
+		Tool{"set_bot_settings", "Change settings of a bot you own: inline mode, group access, business, forum and bot-to-bot options. Only the fields passed change.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
+			{"bot_id", QJsonObject{{"type", "integer"}, {"description", "A bot you own"}}},
+			{"inline_mode", QJsonObject{{"type", "boolean"}, {"description", "Inline mode"}}},
+			{"inline_placeholder", QJsonObject{{"type", "string"}, {"description", "Inline query placeholder"}}},
+			{"inline_geo", QJsonObject{{"type", "boolean"}, {"description", "Ask for location in inline mode"}}},
+			{"inline_feedback", QJsonObject{{"type", "integer"}, {"description", "Inline feedback percent"}}},
+			{"no_chats", QJsonObject{{"type", "boolean"}, {"description", "Disallow adding the bot to groups"}}},
+			{"chat_history", QJsonObject{{"type", "boolean"}, {"description", "Let the bot read group history"}}},
+			{"business", QJsonObject{{"type", "boolean"}, {"description", "Business mode"}}},
+			{"can_manage_bots", QJsonObject{{"type", "boolean"}, {"description", "Let the bot manage other bots"}}},
+			{"guest_chat", QJsonObject{{"type", "boolean"}, {"description", "Guest chat"}}},
+			{"guard", QJsonObject{{"type", "boolean"}, {"description", "Guard mode"}}},
+			{"forum_view", QJsonObject{{"type", "boolean"}, {"description", "Forum view in the bot chat"}}},
+			{"forum_can_manage_topics", QJsonObject{{"type", "boolean"}, {"description", "Users can manage topics"}}},
+			{"forum_sidebar", QJsonObject{{"type", "boolean"}, {"description", "Forum sidebar"}}},
+			{"bot_to_bot_communication", QJsonObject{{"type", "boolean"}, {"description", "Bot-to-bot communication"}}},
+			{"callback_mode", QJsonObject{{"type", "string"}, {"description", "Callback mode"}}}
+		}}, {"required", QJsonArray{"bot_id"}}}},
 
 		// TLGRM 7.4.7 TOOLS: stories, on-chain gifts, layer 234
 		Tool{"list_onchain_gifts", "List this account's unique star gifts with their on-chain state: whether each is on the TON blockchain (gift_address, owner_address), on sale on-chain, its fixed or offer sale terms and when it can be withdrawn. Read-only.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{

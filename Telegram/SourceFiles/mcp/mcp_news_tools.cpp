@@ -10,6 +10,7 @@
 
 #include "mcp_server_includes.h"
 
+#include "data/data_user.h"
 #include "history/history.h"
 #include "history/history_item.h"
 
@@ -26,6 +27,10 @@ constexpr auto kAddedFeedFilterId = 0;
 		{ "chat_id", qint64(peerFromMTP(data.vpeer()).value) },
 		{ "message_id", data.vid().v },
 	};
+}
+
+[[nodiscard]] QString WidgetBytes(const std::optional<QByteArray> &bytes) {
+	return bytes ? QString::fromUtf8(*bytes) : QString();
 }
 
 } // namespace
@@ -399,6 +404,152 @@ QJsonObject Server::toolGetStakingInfo(const QJsonObject &args) {
 				{ "deposits_closed", data.is_deposits_closed() },
 				{ "note", "Staking and unstaking are signed by the wallet "
 					"in the app; this server only reads." },
+			});
+		}).fail([=](const MTP::Error &error) {
+			fail(error.type());
+		}).send();
+	});
+}
+
+QJsonObject Server::toolGetBotProfileWidget(const QJsonObject &args) {
+	if (!_session) {
+		return toolError("No active session");
+	}
+	const auto peer = resolvePeer(int64Arg(args.value("bot_id")));
+	const auto bot = peer ? peer->asUser() : nullptr;
+	if (!bot || !bot->isBot()) {
+		return toolError("bot_id must be a bot this client knows");
+	}
+	const auto widget = bot->botProfileWidget();
+	if (!widget) {
+		return QJsonObject{
+			{ "success", true },
+			{ "bot_id", qint64(bot->id.value) },
+			{ "has_widget", false },
+			{ "note", "No profile widget is known; get_full_user loads the "
+				"bot's full profile, which carries it." },
+		};
+	}
+	auto value = QJsonObject{
+		{ "success", true },
+		{ "bot_id", qint64(bot->id.value) },
+		{ "has_widget", true },
+		{ "can_query", widget->canQuery },
+		{ "background_query", widget->backgroundQuery },
+		{ "payload_bytes", int(widget->payload.size()) },
+		{ "note", "The widget's HTML is bot code and is never returned "
+			"or run." },
+	};
+	if (widget->chatData) {
+		value["chat_data"] = WidgetBytes(widget->chatData);
+	}
+	if (widget->publicData) {
+		value["public_data"] = WidgetBytes(widget->publicData);
+	}
+	if (!args.value("refresh").toBool()) {
+		return value;
+	}
+	const auto hash = widget->publicDataHash.value_or(0);
+	const auto session = _session;
+	return awaitMtp([&](auto done, auto fail) {
+		session->api().request(MTPbots_GetProfileWidgetPublicData(
+			bot->inputUser(),
+			MTP_long(hash)
+		)).done([=](const MTPmessages_WidgetPublicData &result) {
+			auto refreshed = value;
+			result.match([&](const MTPDmessages_widgetPublicData &data) {
+				refreshed["public_data"] = qs(data.vdata());
+				refreshed["public_data_period"] = data.vperiod().v;
+			}, [&](const MTPDmessages_widgetPublicDataNotModified &) {
+				refreshed["public_data_not_modified"] = true;
+			});
+			done(refreshed);
+		}).fail([=](const MTP::Error &error) {
+			fail(error.type());
+		}).send();
+	});
+}
+
+QJsonObject Server::toolSetBotSettings(const QJsonObject &args) {
+	if (!_session) {
+		return toolError("No active session");
+	}
+	const auto peer = resolvePeer(int64Arg(args.value("bot_id")));
+	const auto bot = peer ? peer->asUser() : nullptr;
+	if (!bot || !bot->isBot()) {
+		return toolError("bot_id must be a bot you own");
+	}
+	using Flag = MTPbots_SetBotSettings::Flag;
+	auto flags = MTPbots_SetBotSettings::Flags(Flag::f_bot);
+	auto changed = QJsonObject();
+	const auto flag = [&](const char *key, Flag value) -> MTPBool {
+		if (!args.contains(key)) {
+			return MTPBool();
+		}
+		flags |= value;
+		changed[key] = args.value(key).toBool();
+		return MTP_bool(args.value(key).toBool());
+	};
+	const auto inlineMode = flag("inline_mode", Flag::f_inline_mode);
+	const auto inlineGeo = flag("inline_geo", Flag::f_inline_geo);
+	const auto noChats = flag("no_chats", Flag::f_nochats);
+	const auto chatHistory = flag("chat_history", Flag::f_chat_history);
+	const auto business = flag("business", Flag::f_business);
+	const auto canManageBots = flag("can_manage_bots", Flag::f_can_manage_bots);
+	const auto guestChat = flag("guest_chat", Flag::f_guestchat);
+	const auto guard = flag("guard", Flag::f_guard);
+	const auto forumView = flag("forum_view", Flag::f_forum_view);
+	const auto forumTopics = flag(
+		"forum_can_manage_topics",
+		Flag::f_forum_can_manage_topics);
+	const auto forumSidebar = flag("forum_sidebar", Flag::f_forum_sidebar);
+	const auto botToBot = flag(
+		"bot_to_bot_communication",
+		Flag::f_bot_to_bot_communication_mode);
+	const auto placeholder = args.value("inline_placeholder").toString();
+	if (args.contains("inline_placeholder")) {
+		flags |= Flag::f_inline_placeholder;
+		changed["inline_placeholder"] = placeholder;
+	}
+	const auto feedback = args.value("inline_feedback").toInt();
+	if (args.contains("inline_feedback")) {
+		flags |= Flag::f_inline_feedback;
+		changed["inline_feedback"] = feedback;
+	}
+	const auto callbackMode = args.value("callback_mode").toString();
+	if (args.contains("callback_mode")) {
+		flags |= Flag::f_callback_mode;
+		changed["callback_mode"] = callbackMode;
+	}
+	if (changed.isEmpty()) {
+		return toolError("Pass at least one setting to change");
+	}
+	const auto session = _session;
+	return awaitMtp([&](auto done, auto fail) {
+		session->api().request(MTPbots_SetBotSettings(
+			MTP_flags(flags),
+			bot->inputUser(),
+			inlineMode,
+			MTP_string(placeholder),
+			inlineGeo,
+			MTP_int(feedback),
+			noChats,
+			chatHistory,
+			business,
+			canManageBots,
+			guestChat,
+			guard,
+			forumView,
+			forumTopics,
+			forumSidebar,
+			botToBot,
+			MTP_string(callbackMode)
+		)).done([=](const MTPUser &result) {
+			session->data().processUser(result);
+			done(QJsonObject{
+				{ "success", true },
+				{ "bot_id", qint64(bot->id.value) },
+				{ "changed", changed },
 			});
 		}).fail([=](const MTP::Error &error) {
 			fail(error.type());
