@@ -1621,6 +1621,14 @@ void Server::initializeToolHandlers() {
 	_toolHandlers["list_story_drafts"] = [this](const QJsonObject &args) { return toolListStoryDrafts(args); };
 	_toolHandlers["save_story_draft"] = [this](const QJsonObject &args) { return toolSaveStoryDraft(args); };
 	_toolHandlers["delete_story_draft"] = [this](const QJsonObject &args) { return toolDeleteStoryDraft(args); };
+	_toolHandlers["get_news_feed"] = [this](const QJsonObject &args) { return toolGetNewsFeed(args); };
+	_toolHandlers["get_for_you_feed"] = [this](const QJsonObject &args) { return toolGetForYouFeed(args); };
+	_toolHandlers["mark_feed_read"] = [this](const QJsonObject &args) { return toolMarkFeedRead(args); };
+	_toolHandlers["list_feed_interests"] = [this](const QJsonObject &args) { return toolListFeedInterests(args); };
+	_toolHandlers["set_feed_interests"] = [this](const QJsonObject &args) { return toolSetFeedInterests(args); };
+	_toolHandlers["rate_feed_post"] = [this](const QJsonObject &args) { return toolRateFeedPost(args); };
+	_toolHandlers["set_channel_in_news"] = [this](const QJsonObject &args) { return toolSetChannelInNews(args); };
+	_toolHandlers["join_channel"] = [this](const QJsonObject &args) { return toolJoinChannel(args); };
 
 	// VOICE TOOLS
 	_toolHandlers["transcribe_voice"] = [this](const QJsonObject &args) { return toolTranscribeVoice(args); };

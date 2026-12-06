@@ -5277,6 +5277,37 @@ void Server::registerTools() {
 			{"path", QJsonObject{{"type", "string"}, {"description", "Directory to write into; defaults to the export directory"}}}
 		}}, {"required", QJsonArray{"chat_id", "message_id"}}}},
 
+		// TLGRM 7.5.1 TOOLS: News, staking, bot widgets, resale search, dictation
+		Tool{"get_news_feed", "Read the News feed: posts from the channels added to News, newest first. Each message carries chat_id, message_id and date; pass next_offset back to page older posts.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
+			{"limit", QJsonObject{{"type", "integer"}, {"description", "How many posts (default 20, at most 100)"}}},
+			{"offset", QJsonObject{{"type", "object"}, {"description", "next_offset from a previous call"}, {"properties", QJsonObject{{"date", QJsonObject{{"type", "integer"}}}, {"chat_id", QJsonObject{{"type", "integer"}}}, {"message_id", QJsonObject{{"type", "integer"}}}}}}}
+		}}}},
+		Tool{"get_for_you_feed", "Read the For You feed of recommended channel posts, optionally searched by a query.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
+			{"query", QJsonObject{{"type", "string"}, {"description", "Search the recommendations"}}},
+			{"refresh", QJsonObject{{"type", "boolean"}, {"description", "Ask for a fresh set of recommendations"}}},
+			{"limit", QJsonObject{{"type", "integer"}, {"description", "How many items (default 20, at most 100)"}}}
+		}}}},
+		Tool{"mark_feed_read", "Mark the News feed read up to a post.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
+			{"max_position", QJsonObject{{"type", "object"}, {"description", "date, chat_id and message_id of the newest post to mark read, as get_news_feed returns them"}, {"properties", QJsonObject{{"date", QJsonObject{{"type", "integer"}}}, {"chat_id", QJsonObject{{"type", "integer"}}}, {"message_id", QJsonObject{{"type", "integer"}}}}}}}
+		}}, {"required", QJsonArray{"max_position"}}}},
+		Tool{"list_feed_interests", "List the News interest categories and which are selected.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{}}}},
+		Tool{"set_feed_interests", "Replace the selected News interest categories.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
+			{"category_ids", QJsonObject{{"type", "array"}, {"description", "Category ids from list_feed_interests; an empty array clears the selection"}, {"items", QJsonObject{{"type", "integer"}}}}}
+		}}, {"required", QJsonArray{"category_ids"}}}},
+		Tool{"rate_feed_post", "Like or dislike a channel post in the feed, which steers the For You recommendations.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
+			{"chat_id", QJsonObject{{"type", "integer"}, {"description", "The channel"}}},
+			{"message_id", QJsonObject{{"type", "integer"}, {"description", "The post"}}},
+			{"rating", QJsonObject{{"type", "string"}, {"description", "like or dislike"}, {"enum", QJsonArray{"like", "dislike"}}}}
+		}}, {"required", QJsonArray{"chat_id", "message_id", "rating"}}}},
+		Tool{"set_channel_in_news", "Add a channel you follow to News or remove it.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
+			{"channel_id", QJsonObject{{"type", "integer"}, {"description", "A broadcast channel"}}},
+			{"in_news", QJsonObject{{"type", "boolean"}, {"description", "true adds it to News, false removes it"}}}
+		}}, {"required", QJsonArray{"channel_id", "in_news"}}}},
+		Tool{"join_channel", "Join a channel or supergroup this client knows. for_news joins a channel to read it in News.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
+			{"channel_id", QJsonObject{{"type", "integer"}, {"description", "The channel or supergroup"}}},
+			{"for_news", QJsonObject{{"type", "boolean"}, {"description", "Join for News"}}}
+		}}, {"required", QJsonArray{"channel_id"}}}},
+
 		// TLGRM 7.4.7 TOOLS: stories, on-chain gifts, layer 234
 		Tool{"list_onchain_gifts", "List this account's unique star gifts with their on-chain state: whether each is on the TON blockchain (gift_address, owner_address), on sale on-chain, its fixed or offer sale terms and when it can be withdrawn. Read-only.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
 			{"offset", QJsonObject{{"type", "string"}, {"description", "Paging cursor from a previous next_offset"}}},

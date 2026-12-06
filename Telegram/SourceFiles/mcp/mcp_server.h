@@ -334,6 +334,16 @@ private:
 	QJsonObject toolListStoryDrafts(const QJsonObject &args);
 	QJsonObject toolSaveStoryDraft(const QJsonObject &args);
 	QJsonObject toolDeleteStoryDraft(const QJsonObject &args);
+	QJsonObject toolGetNewsFeed(const QJsonObject &args);
+	QJsonObject toolGetForYouFeed(const QJsonObject &args);
+	QJsonObject toolMarkFeedRead(const QJsonObject &args);
+	QJsonObject toolListFeedInterests(const QJsonObject &args);
+	QJsonObject toolSetFeedInterests(const QJsonObject &args);
+	QJsonObject toolRateFeedPost(const QJsonObject &args);
+	QJsonObject toolSetChannelInNews(const QJsonObject &args);
+	QJsonObject toolJoinChannel(const QJsonObject &args);
+	std::optional<MTPFeedPosition> feedPosition(const QJsonValue &value);
+	QJsonArray feedMessagesJson(const MTPVector<MTPMessage> &messages);
 	QJsonObject withdrawEarningsToWallet(const QJsonObject &args);
 	QJsonObject searchForumTopics(
 		not_null<ChannelData*> channel,
