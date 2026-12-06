@@ -611,7 +611,7 @@ QJsonObject Server::toolGetCraftOptions(const QJsonObject &args) {
 
 				// Gift info
 				d.vgift().match([&](const MTPDstarGift &sg) {
-					g["gift_id"] = (qint64)sg.vid().v;
+					g["gift_id"] = QString::number(sg.vid().v);
 					g["stars"] = (qint64)sg.vstars().v;
 					if (const auto limited = sg.vavailability_total()) {
 						g["limited_total"] = limited->v;

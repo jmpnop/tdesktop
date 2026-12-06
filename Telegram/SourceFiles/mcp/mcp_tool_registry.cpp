@@ -3534,7 +3534,7 @@ void Server::registerTools() {
 					{"chat_id", QJsonObject{{"type", "integer"}, {"description", "Forum supergroup ID."}}},
 					{"title", QJsonObject{{"type", "string"}, {"description", "Topic title."}}},
 					{"icon_color", QJsonObject{{"type", "integer"}, {"description", "Icon color as 0xRRGGBB; omit to let Telegram choose."}}},
-					{"icon_emoji_id", QJsonObject{{"type", "integer"}, {"description", "Custom emoji document ID for the icon (Premium)."}}},
+					{"icon_emoji_id", QJsonObject{{"type", "string"}, {"description", "Custom emoji document ID for the icon (Premium)."}}},
 				}},
 				{"required", QJsonArray{"chat_id", "title"}}
 			}
@@ -3548,7 +3548,7 @@ void Server::registerTools() {
 					{"chat_id", QJsonObject{{"type", "integer"}, {"description", "Forum supergroup ID."}}},
 					{"topic_id", QJsonObject{{"type", "integer"}, {"description", "Topic ID (from list_topics)."}}},
 					{"title", QJsonObject{{"type", "string"}, {"description", "New title."}}},
-					{"icon_emoji_id", QJsonObject{{"type", "integer"}, {"description", "New custom emoji icon ID; 0 removes it."}}},
+					{"icon_emoji_id", QJsonObject{{"type", "string"}, {"description", "New custom emoji icon ID; 0 removes it."}}},
 					{"closed", QJsonObject{{"type", "boolean"}, {"description", "true closes the topic to new messages, false reopens it."}}},
 					{"hidden", QJsonObject{{"type", "boolean"}, {"description", "General topic only: hide or show it."}}},
 				}},
@@ -3851,7 +3851,7 @@ void Server::registerTools() {
 				{"type", "object"},
 				{"properties", QJsonObject{
 					{"recipient_id", QJsonObject{{"type", "integer"}, {"description", "Recipient user ID"}}},
-					{"gift_id", QJsonObject{{"type", "integer"}, {"description", "Gift ID"}}},
+					{"gift_id", QJsonObject{{"type", "string"}, {"description", "Gift type ID from list_star_gifts (64-bit; pass the decimal string)"}}},
 					{"message", QJsonObject{{"type", "string"}, {"description", "Optional message"}}},
 					{"anonymous", QJsonObject{{"type", "boolean"}, {"description", "Hide the sender's identity from the recipient."}}},
 					{"stars_amount", QJsonObject{{"type", "integer"}, {"description", "Amount in Telegram Stars."}}},
@@ -3865,7 +3865,7 @@ void Server::registerTools() {
 			QJsonObject{
 				{"type", "object"},
 				{"properties", QJsonObject{
-					{"gift_id", QJsonObject{{"type", "integer"}, {"description", "Gift ID"}}},
+					{"gift_id", QJsonObject{{"type", "string"}, {"description", "Gift type ID from list_star_gifts (64-bit; pass the decimal string)"}}},
 					{"limit", QJsonObject{{"type", "integer"}, {"description", "Maximum number of results to return (default 50)."}}},
 				}},
 				{"required", QJsonArray{}}
@@ -3877,7 +3877,7 @@ void Server::registerTools() {
 			QJsonObject{
 				{"type", "object"},
 				{"properties", QJsonObject{
-					{"gift_id", QJsonObject{{"type", "integer"}, {"description", "Gift ID"}}}
+					{"gift_id", QJsonObject{{"type", "string"}, {"description", "Gift type ID from list_star_gifts (64-bit; pass the decimal string)"}}}
 				}},
 				{"required", QJsonArray{"gift_id"}}
 			}
@@ -3888,7 +3888,7 @@ void Server::registerTools() {
 			QJsonObject{
 				{"type", "object"},
 				{"properties", QJsonObject{
-					{"gift_id", QJsonObject{{"type", "integer"}, {"description", "Gift ID"}}},
+					{"gift_id", QJsonObject{{"type", "string"}, {"description", "Saved gift to transfer: its msg_id, or a unique gift slug"}}},
 					{"recipient_id", QJsonObject{{"type", "integer"}, {"description", "Recipient user ID"}}}
 				}},
 				{"required", QJsonArray{"gift_id", "recipient_id"}}
@@ -3943,7 +3943,7 @@ void Server::registerTools() {
 			QJsonObject{
 				{"type", "object"},
 				{"properties", QJsonObject{
-					{"gift_id", QJsonObject{{"type", "integer"}, {"description", "ID of the gift being auctioned -- an auction is identified by its gift."}}}
+					{"gift_id", QJsonObject{{"type", "string"}, {"description", "ID of the gift being auctioned -- an auction is identified by its gift. (64-bit; pass the decimal string)"}}}
 				}},
 				{"required", QJsonArray{"gift_id"}}
 			}
@@ -3959,7 +3959,7 @@ void Server::registerTools() {
 			QJsonObject{
 				{"type", "object"},
 				{"properties", QJsonObject{
-					{"gift_id", QJsonObject{{"type", "integer"}, {"description", "ID of the gift being auctioned -- an auction is identified by its gift."}}},
+					{"gift_id", QJsonObject{{"type", "string"}, {"description", "ID of the gift being auctioned -- an auction is identified by its gift. (64-bit; pass the decimal string)"}}},
 					{"bid_amount", QJsonObject{{"type", "integer"}, {"description", "Bid amount in stars."}}}
 				}},
 				{"required", QJsonArray{"gift_id", "bid_amount"}}
@@ -3969,7 +3969,7 @@ void Server::registerTools() {
 			"get_auction_history",
 			"List the gifts a finished star-gift auction handed out, with the winning bid, round and position for each.",
 			QJsonObject{{"type", "object"}, {"properties", QJsonObject{
-					{"gift_id", QJsonObject{{"type", "integer"}, {"description", "ID of the auctioned gift whose results to fetch."}}},
+					{"gift_id", QJsonObject{{"type", "string"}, {"description", "ID of the auctioned gift whose results to fetch. (64-bit; pass the decimal string)"}}},
 				}},
 				{"required", QJsonArray{"gift_id"}}}
 		},
@@ -3981,7 +3981,7 @@ void Server::registerTools() {
 			QJsonObject{
 				{"type", "object"},
 				{"properties", QJsonObject{
-					{"gift_id", QJsonObject{{"type", "integer"}, {"description", "Gift type whose resale listings to browse."}}},
+					{"gift_id", QJsonObject{{"type", "string"}, {"description", "Gift type whose resale listings to browse. (64-bit; pass the decimal string)"}}},
 					{"sort_by", QJsonObject{{"type", "string"}, {"description", "Order results by asking price (\"price\") or issue number (\"num\"); anything else leaves Telegram's default order."}}},
 					{"offset", QJsonObject{{"type", "string"}, {"description", "Opaque paging cursor from a previous call's next_offset; omit for the first page."}}},
 					{"currency", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"stars", "ton"}}, {"description", "Only copies priced in this currency; omit for both."}}},
@@ -4261,7 +4261,7 @@ void Server::registerTools() {
 			QJsonObject{
 				{"type", "object"},
 				{"properties", QJsonObject{
-					{"gift_id", QJsonObject{{"type", "integer"}, {"description", "Gift type whose resale listings to browse."}}},
+					{"gift_id", QJsonObject{{"type", "string"}, {"description", "Gift type whose resale listings to browse. (64-bit; pass the decimal string)"}}},
 					{"limit", QJsonObject{{"type", "integer"}, {"default", 50}, {"description", "Maximum number of results to return."}}},
 					{"offset", QJsonObject{{"type", "string"}, {"description", "Opaque paging cursor from a previous call's next_offset; omit for the first page."}}},
 					{"sort_by", QJsonObject{{"type", "string"}, {"description", "Order results by asking price (\"price\") or issue number (\"num\"); anything else leaves Telegram's default order."}}},
@@ -4865,13 +4865,13 @@ void Server::registerTools() {
 		// and `cancel_auction` used to be advertised here; both were backed by
 		// a local table rather than by any API, so they were removed.
 		Tool{"place_bid", "Place a bid on a star-gift auction. NOT IMPLEMENTED: bidding spends stars through the payment-form flow, and nothing is recorded locally, so this always reports failure.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
-			{"gift_id", QJsonObject{{"type", "integer"}, {"description", "ID of the gift being auctioned -- an auction is identified by its gift."}}},
+			{"gift_id", QJsonObject{{"type", "string"}, {"description", "ID of the gift being auctioned -- an auction is identified by its gift. (64-bit; pass the decimal string)"}}},
 			{"bid_amount", QJsonObject{{"type", "integer"}, {"description", "Bid amount in stars."}}}
 		}}, {"required", QJsonArray{"gift_id", "bid_amount"}}}},
 		Tool{"list_auctions", "List the star-gift auctions Telegram currently has running, with each one's round state and this account's own position in it.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
 				}}}},
 		Tool{"get_auction_status", "Get the live state of one star-gift auction: round progress, bid levels, gifts left, and this account's own bid if it has placed one.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
-			{"gift_id", QJsonObject{{"type", "integer"}, {"description", "ID of the gift being auctioned -- an auction is identified by its gift."}}}
+			{"gift_id", QJsonObject{{"type", "string"}, {"description", "ID of the gift being auctioned -- an auction is identified by its gift. (64-bit; pass the decimal string)"}}}
 		}}, {"required", QJsonArray{"gift_id"}}}},
 
 		// --- Marketplace ---
@@ -4881,7 +4881,7 @@ void Server::registerTools() {
 		// listing id: a copy on sale is identified by its slug, and your own
 		// gift by the message id it occupies in your profile.
 		Tool{"list_marketplace", "Browse the copies of one star gift currently offered for resale, each with its asking price and issue number.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
-			{"gift_id", QJsonObject{{"type", "integer"}, {"description", "Gift type whose resale listings to browse."}}},
+			{"gift_id", QJsonObject{{"type", "string"}, {"description", "Gift type whose resale listings to browse. (64-bit; pass the decimal string)"}}},
 			{"sort_by", QJsonObject{{"type", "string"}, {"description", "Order results by asking price (\"price\") or issue number (\"num\"); anything else leaves Telegram's default order."}, {"default", "price"}}},
 			{"offset", QJsonObject{{"type", "string"}, {"description", "Opaque paging cursor from a previous call's next_offset; omit for the first page."}}},
 			{"currency", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"stars", "ton"}}, {"description", "Only copies priced in this currency; omit for both."}}},
@@ -4901,7 +4901,7 @@ void Server::registerTools() {
 			{"recipient_id", QJsonObject{{"type", "integer"}, {"description", "Recipient user ID"}}},
 			{"stars_amount", QJsonObject{{"type", "integer"}, {"description", "Amount in stars"}}},
 					{"anonymous", QJsonObject{{"type", "boolean"}, {"description", "Hide the sender's identity from the recipient (default false)."}}},
-					{"gift_id", QJsonObject{{"type", "integer"}, {"description", "Gift to send."}}},
+					{"gift_id", QJsonObject{{"type", "string"}, {"description", "Gift to send. (64-bit; pass the decimal string)"}}},
 					{"message", QJsonObject{{"type", "string"}, {"description", "Message text sent with the gift."}}},
 				}}, {"required", QJsonArray{"recipient_id", "stars_amount"}}}},
 		Tool{"get_gift_history", "Get gift sending/receiving history", QJsonObject{{"type", "object"}, {"properties", QJsonObject{

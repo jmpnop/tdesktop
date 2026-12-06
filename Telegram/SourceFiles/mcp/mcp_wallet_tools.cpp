@@ -343,7 +343,7 @@ QJsonObject Server::toolSendGift(const QJsonObject &args) {
 	result["success"] = false;
 	result["implemented"] = false;
 	result["recipient_id"] = recipientId;
-	result["gift_id"] = giftId;
+	result["gift_id"] = QString::number(giftId);
 	result["stars_amount"] = starsAmount;
 	result["anonymous"] = anonymous;
 	result["error"] = "Sending a gift is not implemented";

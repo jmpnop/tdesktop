@@ -2331,7 +2331,7 @@ QJsonObject Server::toolGetGiftDetails(const QJsonObject &args) {
 			value["success"] = true;
 			data.vgift().match([&](const MTPDstarGiftUnique &gift) {
 				value["id"] = qint64(gift.vid().v);
-				value["gift_id"] = qint64(gift.vgift_id().v);
+				value["gift_id"] = QString::number(gift.vgift_id().v);
 				value["title"] = qs(gift.vtitle());
 				value["slug"] = qs(gift.vslug());
 				value["num"] = gift.vnum().v;
@@ -2375,7 +2375,7 @@ QJsonObject Server::toolGetUpgradeOptions(const QJsonObject &args) {
 			}
 			QJsonObject value;
 			value["success"] = true;
-			value["gift_id"] = giftId;
+			value["gift_id"] = QString::number(giftId);
 			value["prices"] = prices;
 			value["sample_attribute_count"] = data.vsample_attributes().v.size();
 			done(value);
@@ -3036,7 +3036,8 @@ QJsonObject Server::toolSendStarGift(const QJsonObject &args) {
 }
 
 QJsonObject Server::toolTransferGift(const QJsonObject &args) {
-	QString giftId = args["gift_id"].toString();
+	// A number here is the saved gift's msg_id; a string may also be a slug.
+	QString giftId = args["gift_id"].toVariant().toString();
 	qint64 recipientId = args["recipient_id"].toVariant().toLongLong();
 
 	QJsonObject result;

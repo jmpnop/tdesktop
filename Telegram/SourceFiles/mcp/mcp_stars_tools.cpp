@@ -239,7 +239,7 @@ QJsonObject Server::updateCollectionMembership(
 
 QJsonObject Server::toolPlaceBid(const QJsonObject &args) {
 	QJsonObject result;
-	const auto giftId = qint64(args["gift_id"].toDouble());
+	const auto giftId = int64Arg(args["gift_id"]);
 	const auto bidAmount = qint64(args["bid_amount"].toDouble());
 
 	// A bid is a purchase: it goes through the invoice flow
@@ -253,7 +253,7 @@ QJsonObject Server::toolPlaceBid(const QJsonObject &args) {
 	// balance to exercise it against.
 	result["success"] = false;
 	result["implemented"] = false;
-	result["gift_id"] = giftId;
+	result["gift_id"] = QString::number(giftId);
 	result["bid_amount"] = bidAmount;
 	result["error"] = "Bidding is not implemented";
 	result["reason"] = "A bid spends stars through the payment-form flow "
@@ -382,7 +382,7 @@ QJsonObject Server::toolListAuctions(const QJsonObject &args) {
 				for (const auto &entry : data.vauctions().v) {
 					const auto &auction = entry.data();
 					auto obj = QJsonObject();
-					obj["gift_id"] = StarGiftId(auction.vgift());
+					obj["gift_id"] = QString::number(StarGiftId(auction.vgift()));
 					obj["state"] = AuctionStateJson(auction.vstate());
 					obj["your_state"] = AuctionUserStateJson(
 						auction.vuser_state());
@@ -402,7 +402,7 @@ QJsonObject Server::toolListAuctions(const QJsonObject &args) {
 
 QJsonObject Server::toolGetAuctionStatus(const QJsonObject &args) {
 	QJsonObject result;
-	const auto giftId = qint64(args["gift_id"].toDouble());
+	const auto giftId = int64Arg(args["gift_id"]);
 
 	if (!giftId) {
 		result["error"] = "Missing gift_id parameter";
@@ -424,7 +424,7 @@ QJsonObject Server::toolGetAuctionStatus(const QJsonObject &args) {
 			const auto &data = result.data();
 			auto value = QJsonObject();
 			value["success"] = true;
-			value["gift_id"] = StarGiftId(data.vgift());
+			value["gift_id"] = QString::number(StarGiftId(data.vgift()));
 			value["state"] = AuctionStateJson(data.vstate());
 			value["your_state"] = AuctionUserStateJson(data.vuser_state());
 			done(value);
@@ -436,7 +436,7 @@ QJsonObject Server::toolGetAuctionStatus(const QJsonObject &args) {
 
 QJsonObject Server::toolGetAuctionHistory(const QJsonObject &args) {
 	QJsonObject result;
-	const auto giftId = qint64(args["gift_id"].toDouble());
+	const auto giftId = int64Arg(args["gift_id"]);
 
 	if (!giftId) {
 		result["error"] = "Missing gift_id parameter";
@@ -476,7 +476,7 @@ QJsonObject Server::toolGetAuctionHistory(const QJsonObject &args) {
 				gifts.append(obj);
 			}
 			value["success"] = true;
-			value["gift_id"] = giftId;
+			value["gift_id"] = QString::number(giftId);
 			value["acquired_gifts"] = gifts;
 			value["count"] = gifts.size();
 			done(value);
@@ -496,7 +496,7 @@ QJsonObject Server::toolGetAuctionHistory(const QJsonObject &args) {
 // was describing a local table, not the market.
 QJsonObject Server::toolListMarketplace(const QJsonObject &args) {
 	QJsonObject result;
-	const auto giftId = qint64(args["gift_id"].toDouble());
+	const auto giftId = int64Arg(args["gift_id"]);
 	const auto sortBy = args.value("sort_by").toString("price");
 	const auto offset = args.value("offset").toString();
 	const auto limit = args.value("limit").toInt(50);
@@ -540,7 +540,7 @@ QJsonObject Server::toolListMarketplace(const QJsonObject &args) {
 			for (const auto &item : data.vgifts().v) {
 				auto obj = QJsonObject();
 				item.match([&](const MTPDstarGiftUnique &gift) {
-					obj["gift_id"] = qint64(gift.vid().v);
+					obj["gift_id"] = QString::number(gift.vid().v);
 					obj["title"] = qs(gift.vtitle());
 					obj["slug"] = qs(gift.vslug());
 					obj["num"] = gift.vnum().v;
@@ -560,13 +560,13 @@ QJsonObject Server::toolListMarketplace(const QJsonObject &args) {
 						obj["gift_address"] = qs(*address);
 					}
 				}, [&](const MTPDstarGift &gift) {
-					obj["gift_id"] = qint64(gift.vid().v);
+					obj["gift_id"] = QString::number(gift.vid().v);
 					obj["stars"] = qint64(gift.vstars().v);
 				});
 				listings.append(obj);
 			}
 			value["success"] = true;
-			value["gift_id"] = giftId;
+			value["gift_id"] = QString::number(giftId);
 			value["listings"] = listings;
 			value["count"] = listings.size();
 			value["total_count"] = data.vcount().v;
@@ -949,7 +949,7 @@ QJsonObject Server::toolListPurchasedContent(const QJsonObject &args) {
 
 QJsonObject Server::toolRefundContent(const QJsonObject &args) {
 	QJsonObject result;
-	const auto userId = qint64(args["user_id"].toDouble());
+	const auto userId = int64Arg(args["user_id"]);
 	const auto chargeId = args["charge_id"].toString();
 
 	if (!userId || chargeId.isEmpty()) {

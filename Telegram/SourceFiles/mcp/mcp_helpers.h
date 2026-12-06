@@ -614,6 +614,13 @@ inline int clampLimit(int value, int defaultValue = 50, int maxValue = 10000) {
 	return qBound(1, value, maxValue);
 }
 
+// Ids above 2^53 lose digits as doubles, so take them as strings or exact integers.
+[[nodiscard]] inline qint64 int64Arg(const QJsonValue &value) {
+	return value.isString()
+		? value.toString().trimmed().toLongLong()
+		: value.toVariant().toLongLong();
+}
+
 // ============================================================
 // PATH SANITIZATION - Prevent path traversal attacks
 // ============================================================
