@@ -5307,6 +5307,7 @@ void Server::registerTools() {
 			{"channel_id", QJsonObject{{"type", "integer"}, {"description", "The channel or supergroup"}}},
 			{"for_news", QJsonObject{{"type", "boolean"}, {"description", "Join for News"}}}
 		}}, {"required", QJsonArray{"channel_id"}}}},
+		Tool{"get_staking_info", "Read TON staking: APR, staked, available and pending nanotons, when the round closes, and whether deposits are open. Staking itself is signed by the wallet in the app; this tool only reads.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{}}}},
 
 		// TLGRM 7.4.7 TOOLS: stories, on-chain gifts, layer 234
 		Tool{"list_onchain_gifts", "List this account's unique star gifts with their on-chain state: whether each is on the TON blockchain (gift_address, owner_address), on sale on-chain, its fixed or offer sale terms and when it can be withdrawn. Read-only.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{

@@ -378,4 +378,32 @@ QJsonObject Server::toolJoinChannel(const QJsonObject &args) {
 	});
 }
 
+QJsonObject Server::toolGetStakingInfo(const QJsonObject &args) {
+	Q_UNUSED(args);
+	if (!_session) {
+		return toolError("No active session");
+	}
+	const auto session = _session;
+	return awaitMtp([&](auto done, auto fail) {
+		session->api().request(MTPwallet_GetStakingInfo(
+		)).done([=](const MTPwallet_StakingInfo &result) {
+			const auto &data = result.data();
+			done(QJsonObject{
+				{ "success", true },
+				{ "apr", data.vapr().v },
+				{ "staked_nano", qint64(data.vstaked().v) },
+				{ "available_nano", qint64(data.vavailable().v) },
+				{ "pending_nano", qint64(data.vpending_ton().v) },
+				{ "round_closes_at", data.vround_closes_at().v },
+				{ "halted", data.is_halted() },
+				{ "deposits_closed", data.is_deposits_closed() },
+				{ "note", "Staking and unstaking are signed by the wallet "
+					"in the app; this server only reads." },
+			});
+		}).fail([=](const MTP::Error &error) {
+			fail(error.type());
+		}).send();
+	});
+}
+
 } // namespace MCP

@@ -281,6 +281,7 @@ inline constexpr std::array kToolBackings = std::to_array<ToolBackingEntry>({
 	{"get_sensitive_content_setting", Backing::Mtproto },
 	{"get_server_info",               Backing::LocalOnly },
 	{"get_spending_analytics",        Backing::LocalOnly },
+	{"get_staking_info",              Backing::Mtproto },
 	{"get_star_gift_details",         Backing::LocalOnly },
 	{"get_star_rating",               Backing::LocalOnly },
 	{"get_star_rating_details",       Backing::LocalOnly },

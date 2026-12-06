@@ -1317,6 +1317,17 @@ namespace {
 	return "none";
 }
 
+[[nodiscard]] QString StakingActionName(Wallet::TransferStaking action) {
+	using Action = Wallet::TransferStaking;
+	switch (action) {
+	case Action::None: return "none";
+	case Action::Deposit: return "deposit";
+	case Action::Withdraw: return "withdraw";
+	case Action::WithdrawPending: return "withdraw_pending";
+	}
+	return "none";
+}
+
 } // namespace
 
 // Telegram has no call to report a wallet transaction, so the mark stays in this server's database.
@@ -1441,6 +1452,9 @@ QJsonObject Server::toolCreateCryptoPayment(const QJsonObject &args) {
 			}
 			if (!item.collectible.isEmpty()) {
 				tx["collectible"] = item.collectible;
+			}
+			if (item.staking != Wallet::TransferStaking::None) {
+				tx["staking"] = StakingActionName(item.staking);
 			}
 			tx["suspected_spam"] = item.suspectedSpam;
 			tx["marked_spam_locally"] = marked.contains(item.id);
