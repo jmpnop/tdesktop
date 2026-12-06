@@ -1632,6 +1632,7 @@ void Server::initializeToolHandlers() {
 	_toolHandlers["get_staking_info"] = [this](const QJsonObject &args) { return toolGetStakingInfo(args); };
 	_toolHandlers["get_bot_profile_widget"] = [this](const QJsonObject &args) { return toolGetBotProfileWidget(args); };
 	_toolHandlers["set_bot_settings"] = [this](const QJsonObject &args) { return toolSetBotSettings(args); };
+	_toolHandlers["search_resale_gifts"] = [this](const QJsonObject &args) { return toolSearchResaleGifts(args); };
 
 	// VOICE TOOLS
 	_toolHandlers["transcribe_voice"] = [this](const QJsonObject &args) { return toolTranscribeVoice(args); };

@@ -418,6 +418,7 @@ inline constexpr std::array kToolBackings = std::to_array<ToolBackingEntry>({
 	{"search_by_tag",                 Backing::LocalOnly },
 	{"search_messages",               Backing::LiveSession },
 	{"search_peers",                  Backing::Mtproto },
+	{"search_resale_gifts",           Backing::Mtproto },
 	{"search_transactions",           Backing::LocalOnly },
 	{"semantic_index_messages",       Backing::LiveSession },
 	{"semantic_search",               Backing::LocalOnly },

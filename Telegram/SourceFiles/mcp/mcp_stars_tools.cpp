@@ -281,6 +281,36 @@ namespace {
 	return json;
 }
 
+[[nodiscard]] QJsonObject ResaleListingJson(const MTPStarGift &item) {
+	auto obj = QJsonObject();
+	item.match([&](const MTPDstarGiftUnique &gift) {
+		obj["gift_id"] = QString::number(gift.vid().v);
+		obj["title"] = qs(gift.vtitle());
+		obj["slug"] = qs(gift.vslug());
+		obj["num"] = gift.vnum().v;
+		// A copy on sale carries its asking price; one that is
+		// merely on display carries none, and says so.
+		if (const auto amounts = gift.vresell_amount()) {
+			auto prices = QJsonArray();
+			for (const auto &amount : amounts->v) {
+				prices.append(StarsAmountJson(amount));
+			}
+			obj["resell_amount"] = prices;
+		}
+		obj["resale_ton_only"] = gift.is_resale_ton_only();
+		obj["onchain_sale"] = gift.is_onchain_sale();
+		obj["fixed_sale"] = gift.is_fixed_sale();
+		if (const auto address = gift.vgift_address()) {
+			obj["gift_address"] = qs(*address);
+		}
+	}, [&](const MTPDstarGift &gift) {
+		obj["gift_id"] = QString::number(gift.vid().v);
+		obj["stars"] = qint64(gift.vstars().v);
+	});
+	return obj;
+}
+
+
 // A gift carries its auction, so the gift id is the auction's identity --
 // there is no separate auction id anywhere in the API.
 [[nodiscard]] qint64 StarGiftId(const MTPStarGift &gift) {
@@ -538,32 +568,7 @@ QJsonObject Server::toolListMarketplace(const QJsonObject &args) {
 			auto value = QJsonObject();
 			auto listings = QJsonArray();
 			for (const auto &item : data.vgifts().v) {
-				auto obj = QJsonObject();
-				item.match([&](const MTPDstarGiftUnique &gift) {
-					obj["gift_id"] = QString::number(gift.vid().v);
-					obj["title"] = qs(gift.vtitle());
-					obj["slug"] = qs(gift.vslug());
-					obj["num"] = gift.vnum().v;
-					// A copy on sale carries its asking price; one that is
-					// merely on display carries none, and says so.
-					if (const auto amounts = gift.vresell_amount()) {
-						auto prices = QJsonArray();
-						for (const auto &amount : amounts->v) {
-							prices.append(StarsAmountJson(amount));
-						}
-						obj["resell_amount"] = prices;
-					}
-					obj["resale_ton_only"] = gift.is_resale_ton_only();
-					obj["onchain_sale"] = gift.is_onchain_sale();
-					obj["fixed_sale"] = gift.is_fixed_sale();
-					if (const auto address = gift.vgift_address()) {
-						obj["gift_address"] = qs(*address);
-					}
-				}, [&](const MTPDstarGift &gift) {
-					obj["gift_id"] = QString::number(gift.vid().v);
-					obj["stars"] = qint64(gift.vstars().v);
-				});
-				listings.append(obj);
+				listings.append(ResaleListingJson(item));
 			}
 			value["success"] = true;
 			value["gift_id"] = QString::number(giftId);
@@ -1810,5 +1815,71 @@ QJsonObject Server::toolGetCreatorDashboard(const QJsonObject &args) {
 	return result;
 }
 
+// Many gift types in one resale listing, as the 7.5 gift search shows them.
+QJsonObject Server::toolSearchResaleGifts(const QJsonObject &args) {
+	if (!_session) {
+		return toolError("No active session");
+	}
+	auto ids = QVector<MTPlong>();
+	auto echoed = QJsonArray();
+	for (const auto &value : args.value("gift_ids").toArray()) {
+		if (const auto id = int64Arg(value)) {
+			ids.push_back(MTP_long(id));
+			echoed.append(QString::number(id));
+		}
+	}
+	if (ids.isEmpty()) {
+		return toolError("gift_ids is required: gift type ids from "
+			"list_star_gifts, as decimal strings");
+	}
+	const auto query = args.value("query").toString().trimmed();
+	const auto currency = args.value("currency").toString();
+	const auto sort = args.value("sort").toString("date");
+	if (sort != "date" && sort != "price" && sort != "number") {
+		return toolError("sort must be date, price or number");
+	}
+	using Flag = MTPpayments_GetResaleStarGiftsMerged::Flag;
+	const auto flags = (query.isEmpty() ? Flag() : Flag::f_query)
+		| ((currency == "stars") ? Flag::f_stars_only : Flag())
+		| ((currency == "ton") ? Flag::f_ton_only : Flag())
+		| ((sort == "price") ? Flag::f_sort_by_price : Flag())
+		| ((sort == "number") ? Flag::f_sort_by_num : Flag())
+		| (args.value("descending").toBool() ? Flag::f_sort_desc : Flag());
+	const auto offset = args.value("offset").toString();
+	const auto limit = clampLimit(args.value("limit").toInt(50), 50, 100);
+	const auto session = _session;
+	return awaitMtp([&](auto done, auto fail) {
+		session->api().request(MTPpayments_GetResaleStarGiftsMerged(
+			MTP_flags(flags),
+			MTPlong(), // attributes_hash: nothing cached
+			MTP_vector<MTPlong>(ids),
+			MTPVector<MTPStarGiftAttributeId>(), // no attribute filter
+			MTP_string(query),
+			MTP_string(offset),
+			MTP_int(limit)
+		)).done([=](const MTPpayments_ResaleStarGifts &result) {
+			const auto &data = result.data();
+			session->data().processUsers(data.vusers());
+			session->data().processChats(data.vchats());
+			auto listings = QJsonArray();
+			for (const auto &item : data.vgifts().v) {
+				listings.append(ResaleListingJson(item));
+			}
+			auto value = QJsonObject{
+				{ "success", true },
+				{ "gift_ids", echoed },
+				{ "listings", listings },
+				{ "count", listings.size() },
+				{ "total_count", data.vcount().v },
+			};
+			if (const auto next = data.vnext_offset()) {
+				value["next_offset"] = qs(*next);
+			}
+			done(value);
+		}).fail([=](const MTP::Error &error) {
+			fail(error.type());
+		}).send();
+	});
+}
 
 } // namespace MCP

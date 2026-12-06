@@ -5330,6 +5330,15 @@ void Server::registerTools() {
 			{"bot_to_bot_communication", QJsonObject{{"type", "boolean"}, {"description", "Bot-to-bot communication"}}},
 			{"callback_mode", QJsonObject{{"type", "string"}, {"description", "Callback mode"}}}
 		}}, {"required", QJsonArray{"bot_id"}}}},
+		Tool{"search_resale_gifts", "Search resale listings across several gift types at once, by text, currency and sort order.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
+			{"gift_ids", QJsonObject{{"type", "array"}, {"description", "Gift type ids from list_star_gifts (64-bit; pass decimal strings)"}, {"items", QJsonObject{{"type", "string"}}}}},
+			{"query", QJsonObject{{"type", "string"}, {"description", "Search text"}}},
+			{"currency", QJsonObject{{"type", "string"}, {"description", "stars or ton to see one currency only"}, {"enum", QJsonArray{"stars", "ton"}}}},
+			{"sort", QJsonObject{{"type", "string"}, {"description", "date (default), price or number"}, {"enum", QJsonArray{"date", "price", "number"}}}},
+			{"descending", QJsonObject{{"type", "boolean"}, {"description", "Reverse the sort"}}},
+			{"offset", QJsonObject{{"type", "string"}, {"description", "next_offset from a previous call"}}},
+			{"limit", QJsonObject{{"type", "integer"}, {"description", "How many listings (default 50, at most 100)"}}}
+		}}, {"required", QJsonArray{"gift_ids"}}}},
 
 		// TLGRM 7.4.7 TOOLS: stories, on-chain gifts, layer 234
 		Tool{"list_onchain_gifts", "List this account's unique star gifts with their on-chain state: whether each is on the TON blockchain (gift_address, owner_address), on sale on-chain, its fixed or offer sale terms and when it can be withdrawn. Read-only.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
