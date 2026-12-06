@@ -399,6 +399,7 @@ inline constexpr std::array kToolBackings = std::to_array<ToolBackingEntry>({
 	{"reorder_profile_gifts",         Backing::Mtproto },
 	{"reorder_usernames",             Backing::Mtproto },
 	{"report_messages",               Backing::Mtproto },
+	{"report_not_spam",               Backing::Mtproto },
 	{"report_peer",                   Backing::Mtproto },
 	{"request_message_summary",       Backing::Mtproto },
 	{"resolve_phone",                 Backing::Mtproto },

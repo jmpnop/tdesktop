@@ -5339,6 +5339,9 @@ void Server::registerTools() {
 			{"offset", QJsonObject{{"type", "string"}, {"description", "next_offset from a previous call"}}},
 			{"limit", QJsonObject{{"type", "integer"}, {"description", "How many listings (default 50, at most 100)"}}}
 		}}, {"required", QJsonArray{"gift_ids"}}}},
+		Tool{"report_not_spam", "Tell Telegram a chat it marked as spam is not spam; get_chat_info shows the mark as spam_marked.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
+			{"chat_id", QJsonObject{{"type", "integer"}, {"description", "The chat"}}}
+		}}, {"required", QJsonArray{"chat_id"}}}},
 
 		// TLGRM 7.4.7 TOOLS: stories, on-chain gifts, layer 234
 		Tool{"list_onchain_gifts", "List this account's unique star gifts with their on-chain state: whether each is on the TON blockchain (gift_address, owner_address), on sale on-chain, its fixed or offer sale terms and when it can be withdrawn. Read-only.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{

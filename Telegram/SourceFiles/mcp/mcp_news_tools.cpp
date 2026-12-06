@@ -557,4 +557,30 @@ QJsonObject Server::toolSetBotSettings(const QJsonObject &args) {
 	});
 }
 
+QJsonObject Server::toolReportNotSpam(const QJsonObject &args) {
+	if (!_session) {
+		return toolError("No active session");
+	}
+	const auto peer = resolvePeer(int64Arg(args.value("chat_id")));
+	if (!peer) {
+		return toolError("chat_id must be a chat this client knows");
+	}
+	const auto session = _session;
+	return awaitMtp([&](auto done, auto fail) {
+		session->api().request(MTPmessages_ReportNotSpam(
+			peer->input()
+		)).done([=](const MTPBool &result) {
+			if (mtpIsTrue(result)) {
+				peer->setSpamMarked(false);
+			}
+			done(QJsonObject{
+				{ "success", mtpIsTrue(result) },
+				{ "chat_id", qint64(peer->id.value) },
+			});
+		}).fail([=](const MTP::Error &error) {
+			fail(error.type());
+		}).send();
+	});
+}
+
 } // namespace MCP

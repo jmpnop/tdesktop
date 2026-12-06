@@ -556,6 +556,9 @@ QJsonObject Server::toolGetChatInfo(const QJsonObject &args) {
 				chatInfo["is_broadcast"] = channel->isBroadcast();
 				chatInfo["is_megagroup"] = channel->isMegagroup();
 				chatInfo["is_creator"] = channel->amCreator();
+				if (channel->isBroadcast()) {
+					chatInfo["in_news"] = channel->inNews();
+				}
 			}
 		}
 
@@ -568,6 +571,8 @@ QJsonObject Server::toolGetChatInfo(const QJsonObject &args) {
 		chatInfo["is_verified"] = peer->isVerified();
 		chatInfo["is_scam"] = peer->isScam();
 		chatInfo["is_fake"] = peer->isFake();
+		// Telegram's own spam mark on this chat; report_not_spam clears it.
+		chatInfo["spam_marked"] = peer->isSpamMarked();
 
 		// About/description
 		if (!peer->about().isEmpty()) {

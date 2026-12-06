@@ -346,6 +346,7 @@ private:
 	QJsonObject toolGetBotProfileWidget(const QJsonObject &args);
 	QJsonObject toolSetBotSettings(const QJsonObject &args);
 	QJsonObject toolSearchResaleGifts(const QJsonObject &args);
+	QJsonObject toolReportNotSpam(const QJsonObject &args);
 	std::optional<MTPFeedPosition> feedPosition(const QJsonValue &value);
 	QJsonArray feedMessagesJson(const MTPVector<MTPMessage> &messages);
 	QJsonObject withdrawEarningsToWallet(const QJsonObject &args);
