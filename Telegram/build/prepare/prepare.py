@@ -594,6 +594,22 @@ mac:
 """, 'ThirdParty')
 
 rustToolchain = '1.96.1'
+# The fork builds Rust on macOS with the rustup toolchain headstart only, never
+# the release pinned above; its version is in the Rust stages' keys, so they
+# rebuild when headstart changes.
+headstartVersion = ''
+if mac:
+    def probeHeadstart(*args):
+        result = subprocess.run(
+            [os.path.expanduser('~/.cargo/bin/rustup'), 'run', 'headstart', 'rustc', *args],
+            capture_output=True, text=True,
+            env={ k: v for k, v in modifiedEnv.items() if k not in ('RUSTUP_HOME', 'CARGO_HOME', 'RUSTUP_TOOLCHAIN') })
+        if result.returncode != 0:
+            error('The rustup toolchain headstart is required: ' + result.stderr.strip())
+        return result.stdout.strip()
+    # The install directory names the headstart build, e.g. 1.100.1-hs.20261204.cb9ba7625.
+    headstartVersion = os.path.basename(os.path.realpath(probeHeadstart('--print', 'sysroot'))) + ' ' + probeHeadstart('-V')
+
 stage('rust', """
 win:
     powershell -Command "iwr -OutFile ./rustup-init.exe https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe"
@@ -604,14 +620,14 @@ win:
         --component rust-src
     del rustup-init.exe
 mac:
-    wget -O rustup-init.sh https://sh.rustup.rs
-    export RUSTUP_HOME=$THIRDPARTY_DIR/rust/rustup
-    export CARGO_HOME=$THIRDPARTY_DIR/rust/cargo
-    sh rustup-init.sh -y --no-modify-path --profile minimal \\
-        --default-toolchain """ + rustToolchain + """ \\
-        --target aarch64-apple-darwin \\
-        --target x86_64-apple-darwin
-    rm rustup-init.sh
+    export RUSTUP_HOME=$HOME/.rustup
+    export CARGO_HOME=$HOME/.cargo
+    export TDESKTOP_RUST_TOOLCHAIN='""" + headstartVersion + """'
+    $CARGO_HOME/bin/rustup run headstart rustc -vV
+    SYSROOT=`$CARGO_HOME/bin/rustup run headstart rustc --print sysroot`
+    for part in aarch64-apple-darwin/lib x86_64-apple-darwin/lib src/rust/library; do test -d $SYSROOT/lib/rustlib/$part || { echo "The headstart toolchain lacks lib/rustlib/$part, ask the headstart agent to build it."; exit 1; }; done
+    mkdir rust
+    echo $TDESKTOP_RUST_TOOLCHAIN > rust/headstart
 """, 'ThirdParty')
 
 stage('lzma', """
@@ -2116,9 +2132,10 @@ win:
         target\\%RUST_TARGET%\\release\\tdesktop_rust.dll
     move out\\include\\wallet_engine\\wallet_engine.cpp out\\src\\wallet_engine\\wallet_engine.cpp
 mac:
-    export RUSTUP_HOME=$THIRDPARTY_DIR/rust/rustup
-    export CARGO_HOME=$THIRDPARTY_DIR/rust/cargo
-    export RUSTUP_TOOLCHAIN=""" + rustToolchain + """
+    export RUSTUP_HOME=$HOME/.rustup
+    export CARGO_HOME=$HOME/.cargo
+    export RUSTUP_TOOLCHAIN=headstart
+    export TDESKTOP_RUST_TOOLCHAIN='""" + headstartVersion + """'
     export PATH=$CARGO_HOME/bin:$PATH
     cargo new --lib --vcs none tdesktop_rust
     cd tdesktop_rust

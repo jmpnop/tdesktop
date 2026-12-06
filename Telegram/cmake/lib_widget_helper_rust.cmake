@@ -17,13 +17,21 @@ if (NOT EXISTS ${third_party_loc}/nova-safe/nova_meter/Cargo.toml)
 endif()
 
 # The toolchain prepare.py installs next to Libraries, else whatever cargo the system has.
-if (WIN32)
+# On macOS the fork builds Rust with the rustup toolchain headstart only, never ThirdParty/rust.
+if (APPLE)
+    if (TDESKTOP_CARGO MATCHES "/ThirdParty/rust/")
+        unset(TDESKTOP_CARGO CACHE)
+    endif()
+    find_program(TDESKTOP_CARGO cargo PATHS $ENV{HOME}/.cargo/bin NO_DEFAULT_PATH)
+elseif (WIN32)
     set(widget_helper_rust_toolchain_loc ${CMAKE_SOURCE_DIR}/../ThirdParty/rust)
 else()
     set(widget_helper_rust_toolchain_loc ${libs_loc}/../ThirdParty/rust)
 endif()
-find_program(TDESKTOP_CARGO cargo PATHS ${widget_helper_rust_toolchain_loc}/cargo/bin NO_DEFAULT_PATH)
-find_program(TDESKTOP_CARGO cargo)
+if (NOT APPLE)
+    find_program(TDESKTOP_CARGO cargo PATHS ${widget_helper_rust_toolchain_loc}/cargo/bin NO_DEFAULT_PATH)
+    find_program(TDESKTOP_CARGO cargo)
+endif()
 if (NOT TDESKTOP_CARGO)
     message(FATAL_ERROR "cargo was not found: TelegramWidgetHelper needs the Rust toolchain of Telegram/build/prepare/prepare.py, or set TDESKTOP_CARGO.")
 endif()
@@ -52,15 +60,22 @@ else()
 endif()
 
 set(widget_helper_rust_toolchain)
-get_filename_component(widget_helper_cargo_bin ${TDESKTOP_CARGO} REALPATH)
-get_filename_component(widget_helper_cargo_bin ${widget_helper_cargo_bin} DIRECTORY)
-get_filename_component(widget_helper_prepared_bin ${widget_helper_rust_toolchain_loc}/cargo/bin REALPATH)
-if (widget_helper_cargo_bin STREQUAL widget_helper_prepared_bin)
-    get_filename_component(widget_helper_rustup_home ${widget_helper_rust_toolchain_loc}/rustup REALPATH)
-    get_filename_component(widget_helper_cargo_home ${widget_helper_rust_toolchain_loc}/cargo REALPATH)
+if (APPLE)
     set(widget_helper_rust_toolchain
-        -DHELPER_RUSTUP_HOME=${widget_helper_rustup_home}
-        -DHELPER_CARGO_HOME=${widget_helper_cargo_home})
+        -DHELPER_RUSTUP_HOME=$ENV{HOME}/.rustup
+        -DHELPER_CARGO_HOME=$ENV{HOME}/.cargo
+        -DHELPER_RUSTUP_TOOLCHAIN=headstart)
+else()
+    get_filename_component(widget_helper_cargo_bin ${TDESKTOP_CARGO} REALPATH)
+    get_filename_component(widget_helper_cargo_bin ${widget_helper_cargo_bin} DIRECTORY)
+    get_filename_component(widget_helper_prepared_bin ${widget_helper_rust_toolchain_loc}/cargo/bin REALPATH)
+    if (widget_helper_cargo_bin STREQUAL widget_helper_prepared_bin)
+        get_filename_component(widget_helper_rustup_home ${widget_helper_rust_toolchain_loc}/rustup REALPATH)
+        get_filename_component(widget_helper_cargo_home ${widget_helper_rust_toolchain_loc}/cargo REALPATH)
+        set(widget_helper_rust_toolchain
+            -DHELPER_RUSTUP_HOME=${widget_helper_rustup_home}
+            -DHELPER_CARGO_HOME=${widget_helper_cargo_home})
+    endif()
 endif()
 
 set(widget_helper_rust_lto)
