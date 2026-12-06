@@ -5342,6 +5342,10 @@ void Server::registerTools() {
 		Tool{"report_not_spam", "Tell Telegram a chat it marked as spam is not spam; get_chat_info shows the mark as spam_marked.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
 			{"chat_id", QJsonObject{{"type", "integer"}, {"description", "The chat"}}}
 		}}, {"required", QJsonArray{"chat_id"}}}},
+		Tool{"transcribe_voice_local", "Transcribe a loaded voice message, audio file or round video on this computer with Telegram's own local speech models (Settings > Dictation), without sending it anywhere. Distinct from the Whisper tools and from transcribe_voice_message, which uses Telegram's server.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
+			{"chat_id", QJsonObject{{"type", "integer"}, {"description", "The chat"}}},
+			{"message_id", QJsonObject{{"type", "integer"}, {"description", "The message"}}}
+		}}, {"required", QJsonArray{"chat_id", "message_id"}}}},
 
 		// TLGRM 7.4.7 TOOLS: stories, on-chain gifts, layer 234
 		Tool{"list_onchain_gifts", "List this account's unique star gifts with their on-chain state: whether each is on the TON blockchain (gift_address, owner_address), on sale on-chain, its fixed or offer sale terms and when it can be withdrawn. Read-only.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{

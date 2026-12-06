@@ -1634,6 +1634,7 @@ void Server::initializeToolHandlers() {
 	_toolHandlers["set_bot_settings"] = [this](const QJsonObject &args) { return toolSetBotSettings(args); };
 	_toolHandlers["search_resale_gifts"] = [this](const QJsonObject &args) { return toolSearchResaleGifts(args); };
 	_toolHandlers["report_not_spam"] = [this](const QJsonObject &args) { return toolReportNotSpam(args); };
+	_toolHandlers["transcribe_voice_local"] = [this](const QJsonObject &args) { return toolTranscribeVoiceLocal(args); };
 
 	// VOICE TOOLS
 	_toolHandlers["transcribe_voice"] = [this](const QJsonObject &args) { return toolTranscribeVoice(args); };

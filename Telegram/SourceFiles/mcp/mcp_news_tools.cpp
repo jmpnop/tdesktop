@@ -10,9 +10,12 @@
 
 #include "mcp_server_includes.h"
 
+#include "data/data_document.h"
+#include "data/data_media_types.h"
 #include "data/data_user.h"
 #include "history/history.h"
 #include "history/history_item.h"
+#include "speech/speech_transcriber.h"
 
 namespace MCP {
 namespace {
@@ -581,6 +584,72 @@ QJsonObject Server::toolReportNotSpam(const QJsonObject &args) {
 			fail(error.type());
 		}).send();
 	});
+}
+
+QJsonObject Server::toolTranscribeVoiceLocal(const QJsonObject &args) {
+	if (!_session) {
+		return toolError("No active session");
+	}
+	const auto peer = resolvePeer(int64Arg(args.value("chat_id")));
+	const auto msgId = MsgId(args.value("message_id").toInt());
+	const auto item = peer
+		? _session->data().message(peer->id, msgId)
+		: nullptr;
+	if (!item) {
+		return toolError("No loaded message with this chat_id and "
+			"message_id");
+	}
+	const auto media = item->media();
+	const auto document = media ? media->document() : nullptr;
+	if (!document || (!document->isVoiceMessage()
+			&& !document->isAudioFile()
+			&& !document->isVideoMessage())) {
+		return toolError("The message has no voice, audio or round video");
+	}
+	using Result = Speech::TranscriptionResult;
+	auto text = QString();
+	auto transcriber = std::unique_ptr<Speech::Transcriber>();
+	auto value = awaitMtp([&](auto done, auto fail) {
+		transcriber = std::make_unique<Speech::Transcriber>(
+			document,
+			item->fullId(),
+			[&](std::vector<Speech::Transcriber::Unit> units) {
+				for (const auto &unit : units) {
+					if (!text.isEmpty() && !unit.join) {
+						text.append(QChar(' '));
+					}
+					text.append(unit.text);
+				}
+			},
+			[&, done, fail](Result result) {
+				switch (result) {
+				case Result::Done:
+					done(QJsonObject{
+						{ "success", true },
+						{ "text", text },
+						{ "engine", "local" },
+					});
+					break;
+				case Result::Unavailable:
+					fail(u"Local dictation is unavailable: download a "
+						"speech model in Settings > Dictation first"_q);
+					break;
+				case Result::TooLong:
+					fail(u"The recording is too long for local "
+						"dictation"_q);
+					break;
+				case Result::Failed:
+					fail(u"Local dictation failed to decode or recognize "
+						"the recording"_q);
+					break;
+				}
+			});
+		transcriber->start();
+	}, 180000);
+	transcriber = nullptr;
+	value["chat_id"] = qint64(peer->id.value);
+	value["message_id"] = qint64(msgId.bare);
+	return value;
 }
 
 } // namespace MCP

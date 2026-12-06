@@ -500,6 +500,7 @@ inline constexpr std::array kToolBackings = std::to_array<ToolBackingEntry>({
 	{"toggle_username",               Backing::Mtproto },
 	{"train_chatbot",                 Backing::LocalOnly },
 	{"transcribe_voice",              Backing::LocalOnly },
+	{"transcribe_voice_local",        Backing::LiveSession },
 	{"transcribe_voice_message",      Backing::LiveSession },
 	{"transfer_gift",                 Backing::Mtproto },
 	{"transfer_group_ownership",      Backing::Mtproto },
