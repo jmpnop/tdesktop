@@ -2,6 +2,15 @@
 
 This guide defines repository-wide instructions for coding agents working with the Telegram Desktop codebase.
 
+## Tlgrm fork rules
+
+These rules belong to the Tlgrm fork and override anything in the upstream guide below that conflicts with them. They were set by the operator on 2026-12-07.
+
+1. The chain is Claude → TeleBox (MCP) → Tlgrm (bridge API). TeleBox is the only client of Tlgrm's API.
+2. Change this client only to expose API: the bridge's Host API (`host.<family>.<verb>`, in its own `MCP::HostApi` module, designed in `docs/M1_HOST_API.md` on tlgrm's `telebox` branch). Never add MCP tools or MCP-side feature code to Tlgrm. In the operator's words: "no direct MCP to it should be ever implemented".
+3. Every MCP feature gets a dedicated TeleBox plugin and interface. That work belongs to TeleBox, not to this repository.
+4. The client's MCP tool set is frozen and only shrinks, as features move to TeleBox. `tools/release_lock.py` in tlgrm refuses any client tool outside the frozen allowlist at commit, build and publish.
+
 ## AI Tasks
 
 In this repository "task" is a specific term. It always means one work record in
