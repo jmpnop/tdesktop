@@ -4,12 +4,13 @@ This guide defines repository-wide instructions for coding agents working with t
 
 ## Tlgrm fork rules
 
-These rules belong to the Tlgrm fork and override anything in the upstream guide below that conflicts with them. They were set by the operator on 2026-12-07.
+These rules belong to the Tlgrm fork and override anything in the upstream guide below that conflicts with them. They were set by the operator on 2026-12-07; the canonical text is "Architecture rules" in tlgrm's `AGENTS.md`. If a task seems to need breaking one, stop and ask the operator.
 
-1. The chain is Claude → TeleBox (MCP) → Tlgrm (bridge API). TeleBox is the only client of Tlgrm's API.
-2. Change this client only to expose API: the bridge's Host API (`host.<family>.<verb>`, in its own `MCP::HostApi` module, designed in `docs/M1_HOST_API.md` on tlgrm's `telebox` branch). Never add MCP tools or MCP-side feature code to Tlgrm. In the operator's words: "no direct MCP to it should be ever implemented".
-3. Every MCP feature gets a dedicated TeleBox plugin and interface. That work belongs to TeleBox, not to this repository.
-4. The client's MCP tool set is frozen and only shrinks, as features move to TeleBox. `tools/release_lock.py` in tlgrm refuses any client tool outside the frozen allowlist at commit, build and publish.
+1. The path is fixed: Claude → TeleBox (MCP) → Tlgrm (bridge API). MCP clients connect to TeleBox's endpoint (`/tmp/telebox_host.sock`). TeleBox is the only client of Tlgrm's API (`/tmp/tlgrm_mcp.sock`); no script, tool or session talks to the Tlgrm bridge directly.
+2. Change this client only to expose API: new client capability goes into the bridge's Host API (`host.<family>.<verb>`, in its own `MCP::HostApi` module, designed in `docs/M1_HOST_API.md` on tlgrm's `telebox` branch). Never add MCP tools or MCP-side feature code to Tlgrm. In the operator's words: "no direct MCP to it should be ever implemented".
+3. Every MCP feature is implemented in TeleBox, in the plugin for its user story. TeleBox's plugins are organized by user stories; each feature goes into the plugin for the story it serves (an existing plugin changed, or a new one added for a new story), with an interface for that story, built on Host API primitives. That work belongs to TeleBox, not to this repository.
+4. The client's existing MCP tool set is frozen and only shrinks. A tool stays until its feature moves to a TeleBox plugin, then it is deleted from the client. `tools/release_lock.py` in tlgrm refuses any client tool outside the frozen allowlist at commit, build and publish.
+5. "Catch up with upstream Telegram" means all three: merge the new upstream base, expose every new upstream capability through the Host API here, and implement each new feature in TeleBox in the plugin for its user story. It never means adding MCP tools to Tlgrm.
 
 ## AI Tasks
 
