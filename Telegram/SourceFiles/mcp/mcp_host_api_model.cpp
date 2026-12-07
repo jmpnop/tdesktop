@@ -1,0 +1,284 @@
+// This file is part of Telegram Desktop MCP integration.
+//
+// For license and copyright information please follow this link:
+// https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+
+#include "mcp/mcp_host_api.h"
+
+#include "mcp/mcp_host_api_common.h"
+#include "data/data_channel.h"
+#include "data/data_chat.h"
+#include "data/data_document.h"
+#include "data/data_folder.h"
+#include "data/data_media_types.h"
+#include "data/data_photo.h"
+#include "dialogs/dialogs_indexed_list.h"
+#include "dialogs/dialogs_main_list.h"
+#include "dialogs/dialogs_row.h"
+#include "history/history.h"
+#include "history/history_item.h"
+#include "history/history_unread_things.h"
+#include "history/view/history_view_element.h"
+
+namespace MCP {
+namespace {
+
+using namespace Host;
+
+constexpr auto kMaxDialogs = 500;
+constexpr auto kMaxMessages = 200;
+
+[[nodiscard]] QString PeerType(not_null<PeerData*> peer) {
+	if (const auto user = peer->asUser()) {
+		return user->isBot() ? u"bot"_q : u"user"_q;
+	} else if (peer->isChat()) {
+		return u"group"_q;
+	} else if (const auto channel = peer->asChannel()) {
+		return channel->isMegagroup() ? u"supergroup"_q : u"channel"_q;
+	}
+	return u"unknown"_q;
+}
+
+[[nodiscard]] QString DocumentKind(not_null<DocumentData*> document) {
+	if (document->isVoiceMessage()) {
+		return u"voice"_q;
+	} else if (document->isVideoMessage()) {
+		return u"round"_q;
+	} else if (document->sticker()) {
+		return u"sticker"_q;
+	} else if (document->isAnimation()) {
+		return u"animation"_q;
+	} else if (document->isVideoFile()) {
+		return u"video"_q;
+	} else if (document->isAudioFile()) {
+		return u"audio"_q;
+	}
+	return u"file"_q;
+}
+
+[[nodiscard]] QJsonValue MediaJson(not_null<HistoryItem*> item) {
+	const auto media = item->media();
+	if (!media) {
+		return QJsonValue(QJsonValue::Null);
+	}
+	auto result = QJsonObject();
+	if (const auto document = media->document()) {
+		result["type"] = DocumentKind(document);
+		result["document_id"] = QString::number(document->id);
+		result["size"] = QString::number(document->size);
+		result["mime"] = document->mimeString();
+		result["name"] = document->filename();
+		if (const auto duration = document->duration(); duration > 0) {
+			result["duration_ms"] = double(duration);
+		}
+		if (!document->dimensions.isEmpty()) {
+			result["width"] = document->dimensions.width();
+			result["height"] = document->dimensions.height();
+		}
+	} else if (const auto photo = media->photo()) {
+		result["type"] = u"photo"_q;
+		result["photo_id"] = QString::number(photo->id);
+		result["width"] = photo->width();
+		result["height"] = photo->height();
+	} else {
+		result["type"] = u"other"_q;
+		result["text"] = media->notificationText().text;
+	}
+	if (const auto ttl = media->ttlSeconds()) {
+		result["ttl_seconds"] = double(ttl);
+		result["view_once"] = media->ttlSecondsSingleView();
+	}
+	if (media->hasSpoiler()) {
+		result["spoiler"] = true;
+	}
+	return result;
+}
+
+[[nodiscard]] QJsonObject MessageJson(not_null<HistoryItem*> item) {
+	auto result = QJsonObject{
+		{ "id", double(item->id.bare) },
+		{ "peer", PeerString(item->history()->peer) },
+		{ "from", PeerString(item->from()) },
+		{ "date", double(item->date()) },
+		{ "out", item->out() },
+		{ "text", item->originalText().text },
+		{ "media", MediaJson(item) },
+	};
+	if (const auto reply = item->replyToId()) {
+		result["reply_to"] = double(reply.bare);
+	}
+	if (const auto group = item->groupId()) {
+		result["grouped_id"] = QString::number(group.value);
+	}
+	if (item->isPinned()) {
+		result["pinned"] = true;
+	}
+	if (const auto destroyAt = item->ttlDestroyAt()) {
+		result["destroy_at"] = double(destroyAt);
+	}
+	if (item->forbidsForward()) {
+		result["protected"] = true;
+	}
+	return result;
+}
+
+[[nodiscard]] QJsonObject DialogJson(not_null<History*> history) {
+	const auto peer = history->peer;
+	return QJsonObject{
+		{ "peer", PeerString(peer) },
+		{ "title", peer->name() },
+		{ "type", PeerType(peer) },
+		{ "unread", history->unreadCount() },
+		{ "unread_mentions", history->unreadMentions().count(0) },
+		{ "muted", history->muted() },
+		{ "last_date", double(history->chatListTimeId()) },
+	};
+}
+
+[[nodiscard]] QJsonObject PeerJson(not_null<PeerData*> peer) {
+	auto result = QJsonObject{
+		{ "peer", PeerString(peer) },
+		{ "type", PeerType(peer) },
+		{ "title", peer->name() },
+		{ "username", peer->username() },
+		{ "input_peer", TlJson(peer->input(), u"InputPeer"_q) },
+		{ "about", peer->about() },
+		{ "verified", peer->isVerified() },
+		{ "scam", peer->isScam() },
+		{ "fake", peer->isFake() },
+		{ "protected", !peer->allowsForwarding() },
+		{ "self", peer->isSelf() },
+	};
+	if (const auto user = peer->asUser()) {
+		result["phone"] = user->phone();
+		result["premium"] = user->isPremium();
+		result["contact"] = user->isContact();
+		result["deleted"] = user->isInaccessible();
+	} else if (const auto channel = peer->asChannel()) {
+		if (channel->membersCountKnown()) {
+			result["members"] = channel->membersCount();
+		}
+	} else if (const auto chat = peer->asChat()) {
+		result["members"] = chat->count;
+	}
+	return result;
+}
+
+} // namespace
+
+QJsonObject HostApi::modelDialogs(const QJsonObject &params) const {
+	const auto session = ActiveSession();
+	if (!session) {
+		return Error(u"not_logged_in"_q, u"Tlgrm is not logged in"_q);
+	}
+	const auto folder = params["folder"].toInt();
+	if (folder != 0 && folder != 1) {
+		return InvalidParams(u"folder: 0 (main) or 1 (archive)"_q);
+	}
+	const auto limit = std::clamp(params["limit"].toInt(100), 1, kMaxDialogs);
+	const auto offset = params["offset"].toString().toInt();
+	const auto list = folder
+		? session->data().folder(Data::Folder::kId)->chatsList()
+		: session->data().chatsList();
+	auto dialogs = QJsonArray();
+	auto index = 0;
+	auto more = false;
+	for (const auto &row : *list->indexed()) {
+		const auto history = row->history();
+		if (!history || index++ < offset) {
+			continue;
+		} else if (dialogs.size() == limit) {
+			more = true;
+			break;
+		}
+		dialogs.append(DialogJson(history));
+	}
+	return Result(QJsonObject{
+		{ "dialogs", dialogs },
+		{ "loaded", list->loaded() },
+		{ "next_offset", more
+			? QJsonValue(QString::number(offset + dialogs.size()))
+			: QJsonValue(QJsonValue::Null) },
+	});
+}
+
+QJsonObject HostApi::modelHistory(const QJsonObject &params) const {
+	const auto session = ActiveSession();
+	if (!session) {
+		return Error(u"not_logged_in"_q, u"Tlgrm is not logged in"_q);
+	}
+	const auto peer = ResolvePeer(session, params["peer"]);
+	if (!peer) {
+		return InvalidParams(u"peer: not a peer this account has loaded"_q);
+	}
+	const auto history = session->data().historyLoaded(peer);
+	const auto limit = std::clamp(params["limit"].toInt(50), 1, kMaxMessages);
+	const auto offsetId = params["offset_id"].toInteger();
+	auto messages = QJsonArray();
+	auto last = MsgId();
+	if (history) {
+		for (auto b = history->blocks.rbegin(); b != history->blocks.rend(); ++b) {
+			const auto &views = (*b)->messages;
+			for (auto v = views.rbegin(); v != views.rend(); ++v) {
+				const auto item = (*v)->data();
+				if (!item->isRegular()
+					|| (offsetId && item->id.bare >= offsetId)) {
+					continue;
+				} else if (messages.size() == limit) {
+					break;
+				}
+				messages.append(MessageJson(item));
+				last = item->id;
+			}
+			if (messages.size() == limit) {
+				break;
+			}
+		}
+	}
+	return Result(QJsonObject{
+		{ "messages", messages },
+		{ "next_offset_id", (messages.size() == limit)
+			? QJsonValue(double(last.bare))
+			: QJsonValue(QJsonValue::Null) },
+	});
+}
+
+QJsonObject HostApi::modelPeer(const QJsonObject &params) const {
+	const auto session = ActiveSession();
+	if (!session) {
+		return Error(u"not_logged_in"_q, u"Tlgrm is not logged in"_q);
+	}
+	const auto peer = ResolvePeer(session, params["peer"]);
+	return peer
+		? Result(PeerJson(peer))
+		: InvalidParams(u"peer: not a peer this account has loaded"_q);
+}
+
+QJsonObject HostApi::modelMessage(const QJsonObject &params) const {
+	const auto session = ActiveSession();
+	if (!session) {
+		return Error(u"not_logged_in"_q, u"Tlgrm is not logged in"_q);
+	}
+	const auto peer = ResolvePeer(session, params["peer"]);
+	if (!peer) {
+		return InvalidParams(u"peer: not a peer this account has loaded"_q);
+	}
+	const auto item = session->data().message(
+		peer->id,
+		MsgId(params["id"].toInteger()));
+	return item
+		? Result(MessageJson(item))
+		: Error(
+			u"not_loaded"_q,
+			u"The client does not hold that message; use host.invoke"_q);
+}
+
+HistoryItem *HostApi::ResolveItem(const QJsonObject &params) {
+	const auto session = ActiveSession();
+	const auto peer = session ? ResolvePeer(session, params["peer"]) : nullptr;
+	return peer
+		? session->data().message(peer->id, MsgId(params["msg_id"].toInteger()))
+		: nullptr;
+}
+
+} // namespace MCP

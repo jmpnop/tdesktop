@@ -12,7 +12,16 @@
 #include "base/basic_types.h"
 
 #include <deque>
+#include <memory>
+#include <vector>
 #include <rpl/lifetime.h>
+
+class HistoryItem;
+
+
+namespace Main {
+class Session;
+} // namespace Main
 
 namespace MCP {
 
@@ -45,6 +54,11 @@ private:
 	[[nodiscard]] QJsonObject accounts() const;
 	[[nodiscard]] QJsonObject switchAccount(const QJsonObject &params);
 	void invoke(const QJsonObject &params, Fn<void(QJsonObject)> reply);
+	[[nodiscard]] QJsonObject modelDialogs(const QJsonObject &params) const;
+	[[nodiscard]] QJsonObject modelHistory(const QJsonObject &params) const;
+	[[nodiscard]] QJsonObject modelPeer(const QJsonObject &params) const;
+	[[nodiscard]] QJsonObject modelMessage(const QJsonObject &params) const;
+	[[nodiscard]] static HistoryItem *ResolveItem(const QJsonObject &params);
 	[[nodiscard]] QJsonObject subscribe(
 		const QJsonObject &params,
 		const void *client);

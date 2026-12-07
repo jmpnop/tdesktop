@@ -104,6 +104,20 @@ def main():
         {'method': 'upload.getFile', 'params': {}},
         lambda r: error_name(r) == 'forbidden_method')
 
+    dialogs = run.expect('model.dialogs', 'host.model.dialogs', {'limit': 5},
+        lambda r: len(result(r)['dialogs']) > 0 and result(r)['dialogs'][0]['peer'].isdigit())
+    peer = result(dialogs)['dialogs'][0]['peer'] if 'result' in dialogs else None
+    run.expect('model.peer has input_peer', 'host.model.peer', {'peer': peer},
+        lambda r: result(r)['input_peer']['_'].startswith('inputPeer'))
+    history = run.expect('model.history', 'host.model.history', {'peer': peer, 'limit': 3},
+        lambda r: isinstance(result(r)['messages'], list))
+    messages = result(history)['messages'] if 'result' in history else []
+    if messages:
+        run.expect('model.message', 'host.model.message', {'peer': peer, 'id': messages[0]['id']},
+            lambda r: result(r)['id'] == messages[0]['id'])
+    run.expect('model.peer unknown is -32602', 'host.model.peer', {'peer': '1'},
+        lambda r: r['error']['code'] == -32602)
+
     print('host api smoke: %d passed, %d failed' % (run.passed, run.failed))
     return 1 if run.failed else 0
 

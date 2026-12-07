@@ -5,6 +5,8 @@
 
 #include "mcp/mcp_host_api.h"
 
+#include "mcp/mcp_host_api_common.h"
+
 #include "mcp/mcp_host_tl.h"
 #include "mcp/mcp_server.h"
 #include "api/api_updates.h"
@@ -30,32 +32,10 @@
 namespace MCP {
 namespace {
 
-constexpr auto kHostErrorCode = -32010;
+using namespace Host;
+
 constexpr auto kMaxQueuedEvents = 100;
 constexpr auto kAccountChanged = "accountChanged";
-
-[[nodiscard]] QJsonObject Result(QJsonObject value) {
-	return QJsonObject{ { "result", std::move(value) } };
-}
-
-[[nodiscard]] QJsonObject Error(
-		const QString &name,
-		const QString &message,
-		QJsonObject data = QJsonObject()) {
-	data["detail"] = message;
-	return QJsonObject{ { "error", QJsonObject{
-		{ "code", kHostErrorCode },
-		{ "message", name },
-		{ "data", data },
-	} } };
-}
-
-[[nodiscard]] QJsonObject InvalidParams(const QString &message) {
-	return QJsonObject{ { "error", QJsonObject{
-		{ "code", -32602 },
-		{ "message", message },
-	} } };
-}
 
 [[nodiscard]] bool ForbiddenMethod(const QString &method) {
 	static const auto exact = base::flat_set<QString>{
@@ -72,18 +52,6 @@ constexpr auto kAccountChanged = "accountChanged";
 		u"upload.getFileHashes"_q,
 	};
 	return exact.contains(method) || method.startsWith(u"auth."_q);
-}
-
-[[nodiscard]] QString AccountName(not_null<Main::Session*> session) {
-	const auto user = session->user();
-	const auto username = user->username();
-	return username.isEmpty()
-		? u"id:"_q + QString::number(peerToUser(user->id).bare)
-		: '@' + username;
-}
-
-[[nodiscard]] QString AccountName(Main::Session *session) {
-	return session ? AccountName(not_null(session)) : QString();
 }
 
 [[nodiscard]] QString MaskedPhone(const QString &phone) {
@@ -104,11 +72,6 @@ constexpr auto kAccountChanged = "accountChanged";
 		{ "name", user->name() },
 		{ "phone", MaskedPhone(user->phone()) },
 	};
-}
-
-[[nodiscard]] Main::Session *ActiveSession() {
-	const auto &domain = Core::App().domain();
-	return domain.started() ? domain.active().maybeSession() : nullptr;
 }
 
 [[nodiscard]] QJsonArray AccountRows() {
@@ -177,6 +140,14 @@ void HostApi::call(
 		reply(accounts());
 	} else if (method == u"host.session.switch"_q) {
 		reply(switchAccount(params));
+	} else if (method == u"host.model.dialogs"_q) {
+		reply(modelDialogs(params));
+	} else if (method == u"host.model.history"_q) {
+		reply(modelHistory(params));
+	} else if (method == u"host.model.peer"_q) {
+		reply(modelPeer(params));
+	} else if (method == u"host.model.message"_q) {
+		reply(modelMessage(params));
 	} else if (method == u"host.events.subscribe"_q) {
 		reply(subscribe(params, client));
 	} else if (method == u"host.events.poll"_q) {
