@@ -402,10 +402,11 @@ QJsonObject HostApi::subscribe(
 		const QJsonObject &params,
 		const void *client) {
 	const auto kind = params["kind"].toString();
-	if (kind != QString::fromLatin1(kAccountChanged)) {
+	if (kind != QString::fromLatin1(kAccountChanged)
+		&& kind != u"downloadProgress"_q) {
 		return Error(
 			u"invalid_params"_q,
-			u"kind must be \"accountChanged\"; no other kind exists yet"_q);
+			u"kind must be \"accountChanged\" or \"downloadProgress\""_q);
 	}
 	const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
 	_subscriptions.insert(id, Subscription{ .client = client, .kind = kind });
