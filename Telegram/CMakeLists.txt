@@ -1775,6 +1775,8 @@ PRIVATE
     mcp/mcp_bot_tools.cpp
     mcp/mcp_bridge.cpp
     mcp/mcp_bridge.h
+    mcp/mcp_host_api.cpp
+    mcp/mcp_host_api.h
     mcp/mcp_business_tools.cpp
     mcp/mcp_community_tools.cpp
     mcp/mcp_core_tools.cpp

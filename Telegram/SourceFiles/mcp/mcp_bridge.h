@@ -17,9 +17,12 @@
 #include <QtCore/QHash>
 #include <QtCore/QString>
 
+#include <memory>
+
 namespace MCP {
 
 class Server;  // Forward declaration
+class HostApi;
 
 class Bridge : public QObject {
 	Q_OBJECT
@@ -39,6 +42,7 @@ public:
 
 	// Set MCP server for delegation
 	void setServer(Server *server);
+	void setHostApi(std::unique_ptr<HostApi> hostApi);
 
 	// Get the auth token (for trusted clients to read)
 	QString authToken() const { return _authToken; }
@@ -71,6 +75,7 @@ private:
 	QLocalServer *_server = nullptr;
 	QString _socketPath;
 	Server *_mcpServer = nullptr;
+	std::unique_ptr<HostApi> _hostApi;
 
 	// Auth token — clients must send this in their first request
 	QString _authToken;

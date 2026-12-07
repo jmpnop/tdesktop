@@ -8,6 +8,7 @@
 
 #include "mcp_bridge.h"
 #include "mcp_server.h"
+#include "mcp_host_api.h"
 
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonValue>
@@ -163,6 +164,10 @@ bool Bridge::isRunning() const {
 void Bridge::setServer(Server *server) {
 	_mcpServer = server;
 	qInfo() << "MCP Bridge: MCP server connected";
+}
+
+void Bridge::setHostApi(std::unique_ptr<HostApi> hostApi) {
+	_hostApi = std::move(hostApi);
 }
 
 bool Bridge::verifyPeerCredentials(QLocalSocket *socket) {
@@ -324,6 +329,9 @@ void Bridge::onDisconnected() {
 	QLocalSocket *socket = qobject_cast<QLocalSocket*>(sender());
 	if (socket) {
 		_connections.remove(socket);
+		if (_hostApi) {
+			_hostApi->dropClient(socket);
+		}
 		socket->deleteLater();
 		qDebug() << "MCP Bridge: Connection closed";
 	}
@@ -371,7 +379,22 @@ QJsonObject Bridge::handleCommand(const QJsonObject &request, QLocalSocket *sock
 	// Dispatch to appropriate handler
 	QJsonObject result;
 
-	if (method == "ping") {
+	if (HostApi::Handles(method)) {
+		if (!_hostApi) {
+			QJsonObject errObj;
+			errObj["code"] = -32603;
+			errObj["message"] = QStringLiteral("Host API not connected");
+			response["error"] = errObj;
+			return response;
+		}
+		const auto reply = _hostApi->call(method, params, socket);
+		if (reply.contains("error")) {
+			response["error"] = reply["error"];
+		} else {
+			response["result"] = reply["result"];
+		}
+		return response;
+	} else if (method == "ping") {
 		result = handlePing(params);
 	} else if (method == "get_messages") {
 		result = handleGetMessages(params);

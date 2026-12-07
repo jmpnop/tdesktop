@@ -114,6 +114,7 @@ public:
 
 	// Check if session is set
 	bool hasSession() const { return _session != nullptr; }
+	[[nodiscard]] Main::Session *session() const { return _session; }
 
 	// Server info
 	struct ServerInfo {

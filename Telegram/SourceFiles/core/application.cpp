@@ -104,6 +104,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "mcp/mcp_server.h"
 #include "mcp/mcp_bridge.h"
+#include "mcp/mcp_host_api.h"
 #include "boxes/abstract_box.h"
 #include "boxes/keys_legend.h"
 #include "base/qthelp_regex.h"
@@ -558,6 +559,8 @@ void Application::run() {
 		_mcpBridge = std::make_unique<MCP::Bridge>();
 		if (_mcpBridge->start("/tmp/tlgrm_mcp.sock")) {
 			_mcpBridge->setServer(_mcpServer.get());
+			_mcpBridge->setHostApi(
+				std::make_unique<MCP::HostApi>(_mcpServer.get()));
 			DEBUG_LOG(("MCP: IPC bridge started on /tmp/tlgrm_mcp.sock"));
 		} else {
 			LOG(("MCP Error: Failed to start IPC bridge"));
