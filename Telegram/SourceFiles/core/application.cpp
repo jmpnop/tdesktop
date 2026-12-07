@@ -533,29 +533,6 @@ void Application::run() {
 			}
 		}, _lifetime);
 
-		// Once the domain has started, bind to whichever account already has a
-		// session and follow future session changes for each account.
-		(
-			domain().activeValue(
-			) | rpl::to_empty | rpl::filter([=] {
-				return domain().started();
-			}) | rpl::take(1)
-		) | rpl::on_next([=] {
-			for (const auto &[index, account] : domain().accounts()) {
-				if (auto *existingSession = account->maybeSession()) {
-					if (_mcpServer && !_mcpServer->hasSession()) {
-						_mcpServer->setSession(existingSession);
-					}
-				}
-				account->sessionValue(
-				) | rpl::on_next([this](Main::Session *session) {
-					if (session && _mcpServer && !_mcpServer->hasSession()) {
-						_mcpServer->setSession(session);
-					}
-				}, _lifetime);
-			}
-		}, _lifetime);
-
 		_mcpBridge = std::make_unique<MCP::Bridge>();
 		if (_mcpBridge->start("/tmp/tlgrm_mcp.sock")) {
 			_mcpBridge->setServer(_mcpServer.get());

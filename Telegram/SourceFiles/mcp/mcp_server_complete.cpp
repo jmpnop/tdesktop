@@ -413,6 +413,7 @@ void Server::stop() {
 	_stdout.reset();
 	_httpServer.reset();
 
+	_sessionLifetime.destroy();
 	_session = nullptr;
 	_sessionComponentsInitialized = false;
 	_initialized = false;
@@ -455,6 +456,8 @@ void Server::clearSession() {
 
 	_cache.reset();
 
+	_sessionLifetime.destroy();
+	_chatbotInFlight.clear();
 	_session = nullptr;
 	_sessionComponentsInitialized = false;
 
@@ -472,15 +475,11 @@ void Server::setSession(Main::Session *session) {
 		return;
 	}
 
-	// Only initialize session components once. When the user adds a second
-	// account, activeSessionChanges fires with the new session pointer,
-	// but we keep MCP bound to the first session to avoid tearing down
-	// and rebuilding all components (DB, archivers, bots, etc.) which
-	// causes crashes from use-after-free and duplicate DB connections.
-	if (_sessionComponentsInitialized) {
-		fprintf(stderr, "[MCP] setSession() skipped - components already initialized\n");
-		fflush(stderr);
+	if (session == _session) {
 		return;
+	} else if (_session) {
+		// Follow the login: rebuild every per-session component for the newly active account.
+		clearSession();
 	}
 
 	_session = session;
@@ -577,7 +576,7 @@ void Server::initializeSessionComponents() {
 	_session->data().newItemAdded(
 	) | rpl::on_next([this](not_null<HistoryItem*> item) {
 		maybeAutoReply(item);
-	}, _session->lifetime());
+	}, _sessionLifetime);
 
 	// TextToSpeech - local TTS via Piper/espeak-ng/Coqui
 	_textToSpeech = std::make_unique<TextToSpeech>(this);
@@ -644,8 +643,7 @@ void Server::initializeSessionComponents() {
 	}
 
 	// Wire BotManager to receive new message events from the session.
-	// Tied to session->lifetime() so the subscription auto-cancels
-	// when the session is destroyed (preventing use-after-free).
+	// Tied to _sessionLifetime, which clearSession() destroys.
 	if (_botManager && _botManager->isEventDispatchEnabled()) {
 		_session->data().newItemAdded(
 		) | rpl::on_next([this](not_null<HistoryItem*> item) {
@@ -667,7 +665,7 @@ void Server::initializeSessionComponents() {
 			msg.isThreadStart = false;
 			msg.threadReplyCount = 0;
 			_botManager->dispatchMessage(msg);
-		}, _session->lifetime());
+		}, _sessionLifetime);
 		fprintf(stderr, "[MCP] BotManager wired to session newItemAdded events\n");
 		fflush(stderr);
 	}
@@ -675,7 +673,7 @@ void Server::initializeSessionComponents() {
 	// Git-style retention: append an immutable version on every edit, and
 	// preserve a message's content at the moment it is deleted. itemRemoved()
 	// fires while the item is still readable, so the deleted text is captured.
-	// Tied to session->lifetime() so both subscriptions auto-cancel.
+	// Tied to _sessionLifetime, which clearSession() destroys.
 	if (_archiver) {
 		_session->changes().messageUpdates(
 			Data::MessageUpdate::Flag::Edited
@@ -683,7 +681,7 @@ void Server::initializeSessionComponents() {
 			if (_archiver) {
 				_archiver->recordEdit(update.item);
 			}
-		}, _session->lifetime());
+		}, _sessionLifetime);
 
 		_session->data().itemRemoved(
 		) | rpl::on_next([this](not_null<const HistoryItem*> item) {
@@ -693,7 +691,7 @@ void Server::initializeSessionComponents() {
 					item->id.bare,
 					item->originalText().text);
 			}
-		}, _session->lifetime());
+		}, _sessionLifetime);
 		fprintf(stderr, "[MCP] Archiver wired to edit/delete retention\n");
 		fflush(stderr);
 	}
