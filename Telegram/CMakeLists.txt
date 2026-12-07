@@ -1777,6 +1777,8 @@ PRIVATE
     mcp/mcp_bridge.h
     mcp/mcp_host_api.cpp
     mcp/mcp_host_api.h
+    mcp/mcp_host_tl.cpp
+    mcp/mcp_host_tl.h
     mcp/mcp_business_tools.cpp
     mcp/mcp_community_tools.cpp
     mcp/mcp_core_tools.cpp
@@ -3266,6 +3268,40 @@ set(entitlement_sources
     "${CMAKE_CURRENT_SOURCE_DIR}/Telegram/Telegram Lite.entitlements"
 )
 target_sources(Telegram PRIVATE ${entitlement_sources})
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(host_tl_scheme ${CMAKE_CURRENT_BINARY_DIR}/gen/mcp_host_tl_scheme.cpp)
+add_custom_command(
+OUTPUT
+    ${host_tl_scheme}
+COMMAND
+    ${Python3_EXECUTABLE}
+    ${src_loc}/mcp/mcp_host_tl_gen.py
+    ${src_loc}/mtproto/scheme/api.tl
+    ${host_tl_scheme}
+COMMENT "Generating Host API TL scheme"
+DEPENDS
+    ${src_loc}/mcp/mcp_host_tl_gen.py
+    ${src_loc}/mtproto/scheme/api.tl
+)
+target_sources(Telegram PRIVATE ${host_tl_scheme})
+
+if (NOT DESKTOP_APP_DISABLE_TESTS)
+    add_executable(tlgrm_host_tl_tests
+        ${src_loc}/mcp/mcp_host_tl.cpp
+        ${src_loc}/mcp/mcp_host_tl_tests.cpp
+        ${host_tl_scheme}
+    )
+    init_non_host_target(tlgrm_host_tl_tests)
+    target_include_directories(tlgrm_host_tl_tests PRIVATE ${src_loc})
+    target_link_libraries(tlgrm_host_tl_tests
+    PRIVATE
+        tdesktop::td_scheme
+        desktop-app::external_qt
+        desktop-app::lib_base
+    )
+    add_test(NAME tlgrm_host_tl_tests COMMAND tlgrm_host_tl_tests)
+endif()
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR}/Telegram PREFIX Resources FILES ${entitlement_sources})
 
 target_include_directories(Telegram PRIVATE ${src_loc})

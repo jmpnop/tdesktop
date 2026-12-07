@@ -9,6 +9,8 @@
 #include <QtCore/QHash>
 #include <QtCore/QString>
 
+#include "base/basic_types.h"
+
 #include <deque>
 #include <rpl/lifetime.h>
 
@@ -23,10 +25,11 @@ public:
 
 	[[nodiscard]] static bool Handles(const QString &method);
 
-	[[nodiscard]] QJsonObject call(
+	void call(
 		const QString &method,
 		const QJsonObject &params,
-		const void *client);
+		const void *client,
+		Fn<void(QJsonObject)> reply);
 	void dropClient(const void *client);
 
 private:
@@ -41,6 +44,7 @@ private:
 	[[nodiscard]] QJsonObject state() const;
 	[[nodiscard]] QJsonObject accounts() const;
 	[[nodiscard]] QJsonObject switchAccount(const QJsonObject &params);
+	void invoke(const QJsonObject &params, Fn<void(QJsonObject)> reply);
 	[[nodiscard]] QJsonObject subscribe(
 		const QJsonObject &params,
 		const void *client);

@@ -5,7 +5,11 @@
 
 #include "mcp/mcp_host_api.h"
 
+#include "mcp/mcp_host_tl.h"
 #include "mcp/mcp_server.h"
+#include "api/api_updates.h"
+#include "apiwrap.h"
+#include "base/flat_set.h"
 #include "core/application.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
@@ -14,11 +18,14 @@
 #include "main/main_session.h"
 #include "mtproto/facade.h"
 #include "mtproto/mtp_instance.h"
+#include "mtproto/details/mtproto_serialized_request.h"
 #include "window/window_controller.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QJsonArray>
 #include <QtCore/QUuid>
+
+#include <cstring>
 
 namespace MCP {
 namespace {
@@ -41,6 +48,30 @@ constexpr auto kAccountChanged = "accountChanged";
 		{ "message", name },
 		{ "data", data },
 	} } };
+}
+
+[[nodiscard]] QJsonObject InvalidParams(const QString &message) {
+	return QJsonObject{ { "error", QJsonObject{
+		{ "code", -32602 },
+		{ "message", message },
+	} } };
+}
+
+[[nodiscard]] bool ForbiddenMethod(const QString &method) {
+	static const auto exact = base::flat_set<QString>{
+		u"account.deleteAccount"_q,
+		u"account.updatePasswordSettings"_q,
+		u"account.resetPassword"_q,
+		u"account.resetAuthorization"_q,
+		u"account.initTakeoutSession"_q,
+		u"account.finishTakeoutSession"_q,
+		u"upload.getFile"_q,
+		u"upload.getCdnFile"_q,
+		u"upload.getCdnFileHashes"_q,
+		u"upload.reuploadCdnFile"_q,
+		u"upload.getFileHashes"_q,
+	};
+	return exact.contains(method) || method.startsWith(u"auth."_q);
 }
 
 [[nodiscard]] QString AccountName(not_null<Main::Session*> session) {
@@ -131,29 +162,109 @@ bool HostApi::Handles(const QString &method) {
 	return method.startsWith(u"host."_q);
 }
 
-QJsonObject HostApi::call(
+void HostApi::call(
 		const QString &method,
 		const QJsonObject &params,
-		const void *client) {
-	if (method == u"host.session.whoami"_q) {
-		return whoami();
+		const void *client,
+		Fn<void(QJsonObject)> reply) {
+	if (method == u"host.invoke"_q) {
+		invoke(params, std::move(reply));
+	} else if (method == u"host.session.whoami"_q) {
+		reply(whoami());
 	} else if (method == u"host.session.state"_q) {
-		return state();
+		reply(state());
 	} else if (method == u"host.session.accounts"_q) {
-		return accounts();
+		reply(accounts());
 	} else if (method == u"host.session.switch"_q) {
-		return switchAccount(params);
+		reply(switchAccount(params));
 	} else if (method == u"host.events.subscribe"_q) {
-		return subscribe(params, client);
+		reply(subscribe(params, client));
 	} else if (method == u"host.events.poll"_q) {
-		return poll(params, client);
+		reply(poll(params, client));
 	} else if (method == u"host.events.unsubscribe"_q) {
-		return unsubscribe(params, client);
+		reply(unsubscribe(params, client));
+	} else {
+		reply(QJsonObject{ { "error", QJsonObject{
+			{ "code", -32601 },
+			{ "message", u"Method not found: "_q + method },
+		} } });
 	}
-	return QJsonObject{ { "error", QJsonObject{
-		{ "code", -32601 },
-		{ "message", u"Method not found: "_q + method },
-	} } };
+}
+
+void HostApi::invoke(const QJsonObject &params, Fn<void(QJsonObject)> reply) {
+	const auto session = ActiveSession();
+	const auto method = params["method"].toString();
+	const auto function = HostTl::FindFunction(method);
+	if (!session) {
+		reply(Error(
+			u"not_logged_in"_q,
+			u"Tlgrm is not logged in to any account"_q));
+		return;
+	} else if (!function) {
+		reply(InvalidParams(u"method: unknown TL function \"%1\" at layer %2"_q
+			.arg(method)
+			.arg(HostTl::kSchemeLayer)));
+		return;
+	} else if (ForbiddenMethod(method)) {
+		reply(Error(
+			u"forbidden_method"_q,
+			u"%1 is not available through host.invoke"_q.arg(method),
+			QJsonObject{ { "method", method } }));
+		return;
+	}
+	auto call = HostTl::EncodeCall(*function, params["params"].toObject());
+	if (!call.error.isEmpty()) {
+		reply(InvalidParams(u"params."_q + call.error));
+		return;
+	}
+	const auto primes = int(call.data.size() / sizeof(mtpPrime));
+	auto request = MTP::details::SerializedRequest::Prepare(primes);
+	request->resize(request->size() + primes);
+	std::memcpy(
+		request->data() + request->size() - primes,
+		call.data.constData(),
+		call.data.size());
+	const auto type = call.resultType;
+	auto done = [=](const MTP::Response &response) {
+		const auto bytes = QByteArray(
+			reinterpret_cast<const char*>(response.reply.constData()),
+			response.reply.size() * sizeof(mtpPrime));
+		const auto decoded = HostTl::Decode(bytes, type);
+		if (!decoded.error.isEmpty()) {
+			reply(QJsonObject{ { "error", QJsonObject{
+				{ "code", -32603 },
+				{ "message", u"undecodable_result"_q },
+				{ "data", QJsonObject{ { "detail", decoded.error } } },
+			} } });
+			return true;
+		}
+		if (type == u"Updates"_q) {
+			auto updates = MTPUpdates();
+			auto from = response.reply.constData();
+			if (updates.read(from, from + response.reply.size())) {
+				session->api().applyUpdates(updates);
+			}
+		}
+		reply(Result(QJsonObject{ { "result", decoded.value } }));
+		return true;
+	};
+	auto fail = [=](const MTP::Error &error, const MTP::Response &) {
+		reply(Error(
+			error.type(),
+			u"Telegram answered %1 %2"_q.arg(error.code()).arg(error.type()),
+			QJsonObject{
+				{ "rpc_code", error.code() },
+				{ "rpc_type", error.type() },
+			}));
+		return true;
+	};
+	session->mtp().sendSerialized(
+		MTP::details::GetNextRequestId(),
+		std::move(request),
+		MTP::ResponseHandler{ std::move(done), std::move(fail) },
+		0,
+		0,
+		0);
 }
 
 void HostApi::dropClient(const void *client) {

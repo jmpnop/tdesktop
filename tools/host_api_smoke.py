@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+# Read-only Host API round trips over the Tlgrm bridge socket: python3 tools/host_api_smoke.py [--socket PATH] [--token-file PATH]
+
+import argparse
+import json
+import os
+import socket
+import sys
+
+
+class Bridge:
+    def __init__(self, path):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.connect(path)
+        self.sock.settimeout(60)
+        self.buffer = b''
+        self.next_id = 0
+
+    def call(self, method, params=None):
+        self.next_id += 1
+        request = {'jsonrpc': '2.0', 'id': self.next_id, 'method': method, 'params': params or {}}
+        self.sock.sendall(json.dumps(request).encode() + b'\n')
+        while True:
+            while b'\n' not in self.buffer:
+                chunk = self.sock.recv(1 << 20)
+                if not chunk:
+                    raise RuntimeError('bridge closed the connection')
+                self.buffer += chunk
+            line, self.buffer = self.buffer.split(b'\n', 1)
+            response = json.loads(line)
+            if response.get('id') == self.next_id:
+                return response
+
+
+class Run:
+    def __init__(self, bridge):
+        self.bridge = bridge
+        self.failed = 0
+        self.passed = 0
+
+    def expect(self, name, method, params, check):
+        response = self.bridge.call(method, params)
+        try:
+            ok = check(response)
+        except (KeyError, TypeError, IndexError):
+            ok = False
+        if ok:
+            self.passed += 1
+            print('PASS', name)
+        else:
+            self.failed += 1
+            print('FAIL', name, json.dumps(response)[:600])
+        return response
+
+
+def result(response):
+    return response['result']
+
+
+def error_name(response):
+    return response['error']['message']
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--socket', default='/tmp/tlgrm_mcp.sock')
+    parser.add_argument('--token-file', default=None)
+    args = parser.parse_args()
+    token_file = args.token_file or os.path.join(os.path.dirname(args.socket), 'auth_token')
+    token = open(token_file).read().strip()
+
+    bridge = Bridge(args.socket)
+    run = Run(bridge)
+    run.expect('initialize', 'initialize', {'auth_token': token}, lambda r: 'error' not in r)
+
+    me = run.expect('session.whoami', 'host.session.whoami', {},
+        lambda r: result(r)['account'] and result(r)['user_id'].isdigit())
+    run.expect('session.state', 'host.session.state', {},
+        lambda r: result(r)['logged_in'] and result(r)['tools_account'] == result(r)['account'])
+    run.expect('session.accounts', 'host.session.accounts', {},
+        lambda r: any(a['active'] for a in result(r)['accounts']))
+
+    run.expect('invoke updates.getState', 'host.invoke',
+        {'method': 'updates.getState', 'params': {}},
+        lambda r: result(r)['result']['_'] == 'updates.state')
+    run.expect('invoke messages.getHistory (Saved Messages, 1)', 'host.invoke',
+        {'method': 'messages.getHistory', 'params': {
+            'peer': {'_': 'inputPeerSelf'}, 'offset_id': 0, 'offset_date': 0,
+            'add_offset': 0, 'limit': 1, 'max_id': 0, 'min_id': 0, 'hash': '0'}},
+        lambda r: result(r)['result']['_'].startswith('messages.'))
+    run.expect('invoke users.getUsers ids are strings', 'host.invoke',
+        {'method': 'users.getUsers', 'params': {'id': [{'_': 'inputUserSelf'}]}},
+        lambda r: result(r)['result'][0]['id'] == result(me)['user_id'])
+    run.expect('invoke rpc error keeps code and type', 'host.invoke',
+        {'method': 'contacts.resolveUsername', 'params': {'username': 'a'}},
+        lambda r: r['error']['data']['rpc_code'] == 400 and r['error']['data']['rpc_type'])
+    run.expect('invoke unknown method is -32602', 'host.invoke',
+        {'method': 'messages.noSuchMethod', 'params': {}},
+        lambda r: r['error']['code'] == -32602)
+    run.expect('invoke bad field is named', 'host.invoke',
+        {'method': 'messages.getHistory', 'params': {'peer': {'_': 'inputPeerSelf'}}},
+        lambda r: r['error']['code'] == -32602 and 'offset_id' in r['error']['message'])
+    run.expect('invoke forbidden method is refused', 'host.invoke',
+        {'method': 'upload.getFile', 'params': {}},
+        lambda r: error_name(r) == 'forbidden_method')
+
+    print('host api smoke: %d passed, %d failed' % (run.passed, run.failed))
+    return 1 if run.failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

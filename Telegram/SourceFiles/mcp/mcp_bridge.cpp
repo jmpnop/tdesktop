@@ -316,10 +316,15 @@ void Bridge::processRequest(QLocalSocket *socket, const QByteArray &data) {
 	QJsonObject response = handleCommand(request, socket);
 	if (!guard) {
 		return; // the client went away while the tool ran
+	} else if (!response.isEmpty()) {
+		writeResponse(socket, response);
 	}
+}
 
-	// Send response as one write, newline included.
-	QByteArray out = QJsonDocument(response).toJson(QJsonDocument::Compact);
+void Bridge::writeResponse(
+		QLocalSocket *socket,
+		const QJsonObject &response) {
+	auto out = QJsonDocument(response).toJson(QJsonDocument::Compact);
 	out.append('\n');
 	socket->write(out);
 	socket->flush();
@@ -387,13 +392,20 @@ QJsonObject Bridge::handleCommand(const QJsonObject &request, QLocalSocket *sock
 			response["error"] = errObj;
 			return response;
 		}
-		const auto reply = _hostApi->call(method, params, socket);
-		if (reply.contains("error")) {
-			response["error"] = reply["error"];
-		} else {
-			response["result"] = reply["result"];
-		}
-		return response;
+		const auto weak = QPointer<QLocalSocket>(socket);
+		_hostApi->call(method, params, socket, [=](QJsonObject reply) {
+			if (!weak) {
+				return;
+			}
+			auto full = response;
+			if (reply.contains("error")) {
+				full["error"] = reply["error"];
+			} else {
+				full["result"] = reply["result"];
+			}
+			writeResponse(weak, full);
+		});
+		return QJsonObject();
 	} else if (method == "ping") {
 		result = handlePing(params);
 	} else if (method == "get_messages") {

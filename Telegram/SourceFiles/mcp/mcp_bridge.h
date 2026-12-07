@@ -90,6 +90,7 @@ private:
 
 	// Parse and answer one framed request (a single JSON document).
 	void processRequest(QLocalSocket *socket, const QByteArray &data);
+	void writeResponse(QLocalSocket *socket, const QJsonObject &response);
 	QHash<QLocalSocket*, ConnectionState> _connections;
 };
 
