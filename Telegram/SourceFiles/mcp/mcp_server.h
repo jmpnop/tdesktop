@@ -27,7 +27,6 @@
 
 #include "mcp/mcp_helpers.h"
 #include "base/basic_types.h"
-#include <rpl/lifetime.h>
 
 namespace rpl {
 class lifetime;
@@ -349,10 +348,6 @@ private:
 	QJsonObject toolSearchResaleGifts(const QJsonObject &args);
 	QJsonObject toolReportNotSpam(const QJsonObject &args);
 	QJsonObject toolTranscribeVoiceLocal(const QJsonObject &args);
-	QJsonObject toolListAccounts(const QJsonObject &args);
-	QJsonObject toolSwitchAccount(const QJsonObject &args);
-	// "@username" of the account MCP is bound to, or "id:<user id>".
-	[[nodiscard]] QString boundAccountName() const;
 	std::optional<MTPFeedPosition> feedPosition(const QJsonValue &value);
 	QJsonArray feedMessagesJson(const MTPVector<MTPMessage> &messages);
 	QJsonObject withdrawEarningsToWallet(const QJsonObject &args);
@@ -982,7 +977,6 @@ private:
 		// under us. So the object is watched as well, and members are only
 		// touched again once it is known to still exist.
 		const auto alive = QPointer<Server>(this);
-		const auto session = _session;
 		loop.exec(QEventLoop::ExcludeUserInputEvents);
 		if (!alive) {
 			// The Server was destroyed during the wait. Its fields, including
@@ -999,14 +993,6 @@ private:
 				{ "success", false },
 				{ "error", QStringLiteral(
 					"Session ended while waiting for Telegram") },
-			};
-		}
-		if (_session != session) {
-			return QJsonObject{
-				{ "success", false },
-				{ "error", QStringLiteral(
-					"The active account changed while waiting for "
-					"Telegram; the answer belongs to the previous one") },
 			};
 		}
 		return result;
@@ -1079,8 +1065,6 @@ private:
 	bool _processingToolCall = false;
 	QString _databasePath;
 	Main::Session *_session = nullptr;
-	// Subscriptions to _session; destroyed whenever MCP leaves it.
-	rpl::lifetime _sessionLifetime;
 	QDateTime _startTime = QDateTime::currentDateTime();
 
 	// Tool dispatcher lookup table

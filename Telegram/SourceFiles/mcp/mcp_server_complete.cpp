@@ -150,11 +150,6 @@ QJsonObject Server::callTool(const QString &toolName, const QJsonObject &args) {
 	if (!result.contains("backing")) {
 		result["backing"] = QString::fromUtf8(BackingName(backing).data());
 	}
-	// Name the account that answered, so a caller bound to the wrong one
-	// sees it on the first response instead of in a failed action.
-	if (_session && !result.contains("account")) {
-		result["account"] = boundAccountName();
-	}
 	return result;
 }
 
@@ -418,7 +413,6 @@ void Server::stop() {
 	_stdout.reset();
 	_httpServer.reset();
 
-	_sessionLifetime.destroy();
 	_session = nullptr;
 	_sessionComponentsInitialized = false;
 	_initialized = false;
@@ -461,8 +455,6 @@ void Server::clearSession() {
 
 	_cache.reset();
 
-	_sessionLifetime.destroy();
-	_chatbotInFlight.clear();
 	_session = nullptr;
 	_sessionComponentsInitialized = false;
 
@@ -480,24 +472,15 @@ void Server::setSession(Main::Session *session) {
 		return;
 	}
 
-	if (session == _session) {
-		return;
-	}
-
-	// MCP follows the active account. It used to stay on the first session
-	// it saw, so after a switch in the window, or Telegram leaving another
-	// account active in the shared data dir, every tool kept answering for
-	// the wrong account; a channel post failed because list_chats was
-	// reading the other account's seven chats. Rebinding tears down every
-	// per-session component, the cache included, and builds them again for
-	// the new session. A switch can't land inside a tool's nested wait,
-	// which excludes user input, and awaitMtp refuses an answer that
-	// arrives after the account changed.
-	if (_session) {
-		fprintf(stderr, "[MCP] setSession() rebinding from %p to %p\n",
-			(void*)_session, (void*)session);
+	// Only initialize session components once. When the user adds a second
+	// account, activeSessionChanges fires with the new session pointer,
+	// but we keep MCP bound to the first session to avoid tearing down
+	// and rebuilding all components (DB, archivers, bots, etc.) which
+	// causes crashes from use-after-free and duplicate DB connections.
+	if (_sessionComponentsInitialized) {
+		fprintf(stderr, "[MCP] setSession() skipped - components already initialized\n");
 		fflush(stderr);
-		clearSession();
+		return;
 	}
 
 	_session = session;
@@ -594,7 +577,7 @@ void Server::initializeSessionComponents() {
 	_session->data().newItemAdded(
 	) | rpl::on_next([this](not_null<HistoryItem*> item) {
 		maybeAutoReply(item);
-	}, _sessionLifetime);
+	}, _session->lifetime());
 
 	// TextToSpeech - local TTS via Piper/espeak-ng/Coqui
 	_textToSpeech = std::make_unique<TextToSpeech>(this);
@@ -661,8 +644,8 @@ void Server::initializeSessionComponents() {
 	}
 
 	// Wire BotManager to receive new message events from the session.
-	// Tied to _sessionLifetime, which clearSession() destroys before the
-	// session goes away or MCP moves to another account.
+	// Tied to session->lifetime() so the subscription auto-cancels
+	// when the session is destroyed (preventing use-after-free).
 	if (_botManager && _botManager->isEventDispatchEnabled()) {
 		_session->data().newItemAdded(
 		) | rpl::on_next([this](not_null<HistoryItem*> item) {
@@ -684,7 +667,7 @@ void Server::initializeSessionComponents() {
 			msg.isThreadStart = false;
 			msg.threadReplyCount = 0;
 			_botManager->dispatchMessage(msg);
-		}, _sessionLifetime);
+		}, _session->lifetime());
 		fprintf(stderr, "[MCP] BotManager wired to session newItemAdded events\n");
 		fflush(stderr);
 	}
@@ -692,7 +675,7 @@ void Server::initializeSessionComponents() {
 	// Git-style retention: append an immutable version on every edit, and
 	// preserve a message's content at the moment it is deleted. itemRemoved()
 	// fires while the item is still readable, so the deleted text is captured.
-	// Tied to _sessionLifetime, which clearSession() destroys.
+	// Tied to session->lifetime() so both subscriptions auto-cancel.
 	if (_archiver) {
 		_session->changes().messageUpdates(
 			Data::MessageUpdate::Flag::Edited
@@ -700,7 +683,7 @@ void Server::initializeSessionComponents() {
 			if (_archiver) {
 				_archiver->recordEdit(update.item);
 			}
-		}, _sessionLifetime);
+		}, _session->lifetime());
 
 		_session->data().itemRemoved(
 		) | rpl::on_next([this](not_null<const HistoryItem*> item) {
@@ -710,7 +693,7 @@ void Server::initializeSessionComponents() {
 					item->id.bare,
 					item->originalText().text);
 			}
-		}, _sessionLifetime);
+		}, _session->lifetime());
 		fprintf(stderr, "[MCP] Archiver wired to edit/delete retention\n");
 		fflush(stderr);
 	}
@@ -1652,8 +1635,6 @@ void Server::initializeToolHandlers() {
 	_toolHandlers["search_resale_gifts"] = [this](const QJsonObject &args) { return toolSearchResaleGifts(args); };
 	_toolHandlers["report_not_spam"] = [this](const QJsonObject &args) { return toolReportNotSpam(args); };
 	_toolHandlers["transcribe_voice_local"] = [this](const QJsonObject &args) { return toolTranscribeVoiceLocal(args); };
-	_toolHandlers["list_accounts"] = [this](const QJsonObject &args) { return toolListAccounts(args); };
-	_toolHandlers["switch_account"] = [this](const QJsonObject &args) { return toolSwitchAccount(args); };
 
 	// VOICE TOOLS
 	_toolHandlers["transcribe_voice"] = [this](const QJsonObject &args) { return toolTranscribeVoice(args); };

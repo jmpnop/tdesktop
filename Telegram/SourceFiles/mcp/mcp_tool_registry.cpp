@@ -5346,10 +5346,6 @@ void Server::registerTools() {
 			{"chat_id", QJsonObject{{"type", "integer"}, {"description", "The chat"}}},
 			{"message_id", QJsonObject{{"type", "integer"}, {"description", "The message"}}}
 		}}, {"required", QJsonArray{"chat_id", "message_id"}}}},
-		Tool{"list_accounts", "List the accounts signed in to this Tlgrm: index, user id, username, name, masked phone, which one the window shows (active) and which one MCP answers for (mcp_bound). Every tool reply carries the bound account as \"account\". Read-only.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{}}}},
-		Tool{"switch_account", "Switch Tlgrm to another signed-in account and bind MCP to it, waiting until it is ready. This changes the account shown in the window. Changes no Telegram data. Returns the account now active and its chat count. MCP also follows switches made in the window.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
-			{"account", QJsonObject{{"type", "string"}, {"description", "The index from list_accounts, the user id, or @username"}}}
-		}}, {"required", QJsonArray{"account"}}}},
 
 		// TLGRM 7.4.7 TOOLS: stories, on-chain gifts, layer 234
 		Tool{"list_onchain_gifts", "List this account's unique star gifts with their on-chain state: whether each is on the TON blockchain (gift_address, owner_address), on sale on-chain, its fixed or offer sale terms and when it can be withdrawn. Read-only.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
