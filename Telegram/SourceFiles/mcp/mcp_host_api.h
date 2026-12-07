@@ -59,6 +59,7 @@ private:
 	[[nodiscard]] QJsonObject accounts() const;
 	[[nodiscard]] QJsonObject switchAccount(const QJsonObject &params);
 	void invoke(const QJsonObject &params, Fn<void(QJsonObject)> reply);
+	void waitOnline(const QJsonObject &params, Fn<void(QJsonObject)> reply);
 	[[nodiscard]] QJsonObject modelDialogs(const QJsonObject &params) const;
 	[[nodiscard]] QJsonObject modelHistory(const QJsonObject &params) const;
 	[[nodiscard]] QJsonObject modelPeer(const QJsonObject &params) const;

@@ -106,6 +106,9 @@ def main():
         {'method': 'upload.getFile', 'params': {}},
         lambda r: error_name(r) == 'forbidden_method')
 
+    run.expect('session.waitOnline', 'host.session.waitOnline', {'timeout_ms': 5000},
+        lambda r: result(r)['online'] is True)
+
     dialogs = run.expect('model.dialogs', 'host.model.dialogs', {'limit': 5},
         lambda r: len(result(r)['dialogs']) > 0 and result(r)['dialogs'][0]['peer'].isdigit())
     peer = result(dialogs)['dialogs'][0]['peer'] if 'result' in dialogs else None

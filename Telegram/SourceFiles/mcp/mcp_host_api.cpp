@@ -122,6 +122,35 @@ HostApi::HostApi(Server *server)
 
 HostApi::~HostApi() = default;
 
+void HostApi::waitOnline(
+		const QJsonObject &params,
+		Fn<void(QJsonObject)> reply) {
+	const auto timeout = std::clamp(
+		crl::time(params["timeout_ms"].toInteger(10000)),
+		crl::time(0),
+		crl::time(60000));
+	const auto online = [] {
+		const auto session = ActiveSession();
+		return session
+			&& (session->account().mtp().dcstate() == MTP::ConnectedState);
+	};
+	if (online() || !timeout) {
+		reply(Result(QJsonObject{ { "online", online() } }));
+		return;
+	}
+	const auto started = crl::now();
+	const auto timer = std::make_shared<base::Timer>();
+	timer->setCallback([=] {
+		const auto now = online();
+		if (now || crl::now() - started >= timeout) {
+			timer->cancel();
+			reply(Result(QJsonObject{ { "online", now } }));
+			timer->setCallback(nullptr);
+		}
+	});
+	timer->callEach(crl::time(100));
+}
+
 bool HostApi::Handles(const QString &method) {
 	return method.startsWith(u"host."_q);
 }
@@ -141,6 +170,8 @@ void HostApi::call(
 		reply(accounts());
 	} else if (method == u"host.session.switch"_q) {
 		reply(switchAccount(params));
+	} else if (method == u"host.session.waitOnline"_q) {
+		waitOnline(params, std::move(reply));
 	} else if (method == u"host.model.dialogs"_q) {
 		reply(modelDialogs(params));
 	} else if (method == u"host.model.history"_q) {
