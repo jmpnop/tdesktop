@@ -65,6 +65,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--socket', default='/tmp/tlgrm_mcp.sock')
     parser.add_argument('--token-file', default=None)
+    parser.add_argument('--download', nargs=2, metavar=('PEER', 'MSG_ID'))
+    parser.add_argument('--download-dir', default=None)
     args = parser.parse_args()
     token_file = args.token_file or os.path.join(os.path.dirname(args.socket), 'auth_token')
     token = open(token_file).read().strip()
@@ -117,6 +119,24 @@ def main():
             lambda r: result(r)['id'] == messages[0]['id'])
     run.expect('model.peer unknown is -32602', 'host.model.peer', {'peer': '1'},
         lambda r: r['error']['code'] == -32602)
+
+    if args.download:
+        dl_peer, dl_msg = args.download
+        target = args.download_dir or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'out', 'host_api_downloads')
+        os.makedirs(target, exist_ok=True)
+        sub = run.expect('events.subscribe', 'host.events.subscribe', {'kind': 'downloadProgress'},
+            lambda r: 'subscription' in result(r))
+        run.expect('files.download', 'host.files.download',
+            {'peer': dl_peer, 'msg_id': int(dl_msg), 'dest_dir': os.path.abspath(target)},
+            lambda r: result(r)['job'] and result(r)['path'])
+        run.expect('files.path', 'host.files.path', {'peer': dl_peer, 'msg_id': int(dl_msg)},
+            lambda r: 'path' in result(r))
+        run.expect('files.thumb', 'host.files.thumb', {'peer': dl_peer, 'msg_id': int(dl_msg)},
+            lambda r: os.path.exists(result(r)['path']) or r['error']['message'] == 'no_thumbnail')
+        if 'result' in sub:
+            run.expect('downloadProgress delivered', 'host.events.poll',
+                {'subscription': result(sub)['subscription']},
+                lambda r: isinstance(result(r)['events'], list))
 
     print('host api smoke: %d passed, %d failed' % (run.passed, run.failed))
     return 1 if run.failed else 0

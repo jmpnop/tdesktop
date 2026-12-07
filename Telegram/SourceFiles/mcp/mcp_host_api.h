@@ -10,14 +10,19 @@
 #include <QtCore/QString>
 
 #include "base/basic_types.h"
+#include "base/timer.h"
 
 #include <deque>
 #include <memory>
 #include <vector>
 #include <rpl/lifetime.h>
 
+class DocumentData;
 class HistoryItem;
 
+namespace Data {
+class PhotoMedia;
+} // namespace Data
 
 namespace Main {
 class Session;
@@ -59,6 +64,10 @@ private:
 	[[nodiscard]] QJsonObject modelPeer(const QJsonObject &params) const;
 	[[nodiscard]] QJsonObject modelMessage(const QJsonObject &params) const;
 	[[nodiscard]] static HistoryItem *ResolveItem(const QJsonObject &params);
+	[[nodiscard]] QJsonObject filesDownload(const QJsonObject &params);
+	[[nodiscard]] QJsonObject filesPath(const QJsonObject &params) const;
+	void filesThumb(const QJsonObject &params, Fn<void(QJsonObject)> reply);
+	void checkDownloads();
 	[[nodiscard]] QJsonObject subscribe(
 		const QJsonObject &params,
 		const void *client);
@@ -70,7 +79,18 @@ private:
 		const void *client);
 	void push(const QJsonObject &event);
 
+	struct Download {
+		QString job;
+		QString path;
+		DocumentData *document = nullptr;
+		std::shared_ptr<Data::PhotoMedia> photo;
+		Main::Session *session = nullptr;
+		int64 reported = -1;
+	};
+
 	Server *_server = nullptr;
+	std::vector<std::unique_ptr<Download>> _downloads;
+	base::Timer _downloadTimer;
 	QHash<QString, Subscription> _subscriptions;
 	QString _lastAccount;
 	rpl::lifetime _lifetime;

@@ -98,7 +98,8 @@ constexpr auto kAccountChanged = "accountChanged";
 } // namespace
 
 HostApi::HostApi(Server *server)
-: _server(server) {
+: _server(server)
+, _downloadTimer([=] { checkDownloads(); }) {
 	Core::App().domain().activeSessionValue(
 	) | rpl::on_next([=](Main::Session *session) {
 		const auto account = AccountName(session);
@@ -148,6 +149,12 @@ void HostApi::call(
 		reply(modelPeer(params));
 	} else if (method == u"host.model.message"_q) {
 		reply(modelMessage(params));
+	} else if (method == u"host.files.download"_q) {
+		reply(filesDownload(params));
+	} else if (method == u"host.files.path"_q) {
+		reply(filesPath(params));
+	} else if (method == u"host.files.thumb"_q) {
+		filesThumb(params, std::move(reply));
 	} else if (method == u"host.events.subscribe"_q) {
 		reply(subscribe(params, client));
 	} else if (method == u"host.events.poll"_q) {
