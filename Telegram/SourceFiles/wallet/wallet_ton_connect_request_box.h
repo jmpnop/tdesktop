@@ -40,6 +40,7 @@ struct TonConnectRequestBoxState {
 	WebFileLocation icon;
 	std::shared_ptr<Ui::DynamicImage> userpic;
 	QString topic;
+	QString note;
 	std::shared_ptr<const TonConnectTransfer> transfer;
 	std::optional<int64> feeNano;
 	std::shared_ptr<const TonConnectEmulation> emulation;

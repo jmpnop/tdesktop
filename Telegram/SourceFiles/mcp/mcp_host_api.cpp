@@ -21,6 +21,7 @@
 #include "mtproto/facade.h"
 #include "mtproto/mtp_instance.h"
 #include "mtproto/details/mtproto_serialized_request.h"
+#include "wallet/wallet_ton_connect_bot.h"
 #include "window/window_controller.h"
 
 #include <QtCore/QDateTime>
@@ -167,6 +168,12 @@ void HostApi::call(
 		reply(filesPath(params));
 	} else if (method == u"host.files.thumb"_q) {
 		filesThumb(params, std::move(reply));
+	} else if (method == u"host.vault.addresses"_q) {
+		reply(vaultAddresses());
+	} else if (method == u"host.vault.signData"_q) {
+		vaultRequest(params, true, std::move(reply));
+	} else if (method == u"host.vault.send"_q) {
+		vaultRequest(params, false, std::move(reply));
 	} else if (method == u"host.events.subscribe"_q) {
 		reply(subscribe(params, client));
 	} else if (method == u"host.events.poll"_q) {

@@ -31,6 +31,10 @@ namespace Main {
 class Session;
 } // namespace Main
 
+namespace Wallet {
+class TonConnectBotRequest;
+} // namespace Wallet
+
 namespace MCP {
 
 class Server;
@@ -75,6 +79,11 @@ private:
 	[[nodiscard]] QJsonObject filesPath(const QJsonObject &params) const;
 	void filesThumb(const QJsonObject &params, Fn<void(QJsonObject)> reply);
 	void checkDownloads();
+	[[nodiscard]] QJsonObject vaultAddresses() const;
+	void vaultRequest(
+		const QJsonObject &params,
+		bool signs,
+		Fn<void(QJsonObject)> reply);
 	void startEvents();
 	void bindSessionEvents(Main::Session *session);
 	[[nodiscard]] QJsonObject subscribe(
@@ -106,6 +115,8 @@ private:
 	QHash<QString, Subscription> _subscriptions;
 	QString _lastAccount;
 	base::flat_map<PeerId, std::pair<int, int>> _unread;
+	std::unique_ptr<Wallet::TonConnectBotRequest> _vault;
+	std::unique_ptr<Wallet::TonConnectBotRequest> _vaultReleased;
 	rpl::lifetime _sessionEvents;
 	rpl::lifetime _lifetime;
 

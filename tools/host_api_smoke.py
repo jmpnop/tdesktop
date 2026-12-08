@@ -88,6 +88,7 @@ def main():
     parser.add_argument('--download-dir', default=None)
     parser.add_argument('--watch', type=int, default=0, metavar='SECONDS')
     parser.add_argument('--expect-kind', action='append', default=[])
+    parser.add_argument('--vault-sign', action='store_true')
     args = parser.parse_args()
     token_file = args.token_file or os.path.join(os.path.dirname(args.socket), 'auth_token')
     token = open(token_file).read().strip()
@@ -168,6 +169,20 @@ def main():
                 print('FAIL', 'event', kind, 'not delivered within', args.watch, 's')
         run.expect('events.unsubscribe', 'host.events.unsubscribe', {'subscription': subscription},
             lambda r: result(r)['subscription'] == subscription)
+
+    run.expect('vault.addresses', 'host.vault.addresses', {},
+        lambda r: result(r)['addresses'][0]['address'] if 'result' in r
+            else error_name(r) == 'wallet_unavailable')
+    run.expect('vault.signData bad payload is -32602', 'host.vault.signData',
+        {'payload': {'type': 'raw'}}, lambda r: r['error']['code'] == -32602)
+    run.expect('vault.send bad amount is -32602', 'host.vault.send',
+        {'messages': [{'address': 'x', 'amount': '1.5'}]}, lambda r: r['error']['code'] == -32602)
+    if args.vault_sign:
+        print('vault.signData: confirm or decline the box in Tlgrm')
+        bridge.sock.settimeout(600)
+        run.expect('vault.signData answered', 'host.vault.signData',
+            {'payload': {'type': 'text', 'text': 'host api smoke'}, 'description': 'smoke test'},
+            lambda r: result(r)['signature'] if 'result' in r else error_name(r) == 'declined')
 
     if args.download:
         dl_peer, dl_msg = args.download

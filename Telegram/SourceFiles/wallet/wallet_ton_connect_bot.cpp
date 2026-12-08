@@ -117,6 +117,7 @@ TonConnectBotRequest::TonConnectBotRequest(TonConnectBotArgs args)
 , _transaction(std::move(args.transaction))
 , _signData(std::move(args.signData))
 , _signDomain(std::move(args.domain))
+, _note(std::move(args.note))
 , _current(std::move(args.current))
 , _done(std::move(args.done))
 , _operationId(QUuid::createUuid().toString(
@@ -171,6 +172,7 @@ TonConnectRequestBoxState TonConnectBotRequest::stateFor(Phase phase) const {
 		.name = _name,
 		.domain = _domain,
 		.userpic = _userpic,
+		.note = _note,
 	};
 }
 
@@ -481,6 +483,7 @@ void TonConnectBotRequest::sent(TonConnectSendResult result) {
 		closeWithToast(tr::lng_wallet_connect_request_sent(tr::now), {
 			.result = Result::Sent,
 			.messageHash = result.messageHash,
+			.signedBoc = result.signedBoc,
 			.signature = std::move(_account),
 		});
 	} else if (sentBoc

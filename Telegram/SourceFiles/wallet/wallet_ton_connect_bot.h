@@ -61,6 +61,7 @@ enum class TonConnectBotResult : uchar {
 struct TonConnectBotOutcome {
 	TonConnectBotResult result = TonConnectBotResult::Failed;
 	QByteArray messageHash;
+	QString signedBoc;
 	TonConnectSignature signature;
 };
 
@@ -72,6 +73,7 @@ struct TonConnectBotArgs {
 	std::optional<TonConnectBotTransaction> transaction;
 	std::optional<TonConnectBotSignData> signData;
 	QString domain;
+	QString note;
 	Fn<bool()> current;
 	Fn<void(TonConnectBotOutcome)> done;
 };
@@ -121,6 +123,7 @@ private:
 	const std::optional<TonConnectBotTransaction> _transaction;
 	const std::optional<TonConnectBotSignData> _signData;
 	const QString _signDomain;
+	const QString _note;
 	const Fn<bool()> _current;
 	const Fn<void(TonConnectBotOutcome)> _done;
 	const std::string _operationId;

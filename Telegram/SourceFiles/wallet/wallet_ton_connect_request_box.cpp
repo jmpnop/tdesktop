@@ -975,6 +975,17 @@ void Rebuild(
 	case Phase::Notice: FillNotice(box, state, now); break;
 	case Phase::Unhandled: FillUnhandled(box, state, context, now); break;
 	case Phase::Confirm:
+		if (!now.note.isEmpty()) {
+			state->body->add(
+				object_ptr<Ui::FlatLabel>(
+					state->body.data(),
+					tr::lng_wallet_connect_request_note(
+						lt_text,
+						rpl::single(now.note)),
+					st::walletConnectCaptionLabel),
+				st::walletConnectCaptionMargin,
+				style::al_top);
+		}
 		if (now.signData) {
 			FillSignData(box, state, context, now);
 		} else if (state->details) {
