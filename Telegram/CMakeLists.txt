@@ -1783,8 +1783,6 @@ PRIVATE
     mcp/mcp_host_api_model.cpp
     mcp/mcp_host_api_settings.cpp
     mcp/mcp_host_api_vault.cpp
-    mcp/mcp_host_tl.cpp
-    mcp/mcp_host_tl.h
     mcp/mcp_business_tools.cpp
     mcp/mcp_community_tools.cpp
     mcp/mcp_core_tools.cpp
@@ -3290,22 +3288,27 @@ DEPENDS
     ${src_loc}/mcp/mcp_host_tl_gen.py
     ${src_loc}/mtproto/scheme/api.tl
 )
-target_sources(Telegram PRIVATE ${host_tl_scheme})
+add_library(tlgrm_mcp_host_tl STATIC
+    ${src_loc}/mcp/mcp_host_tl.cpp
+    ${src_loc}/mcp/mcp_host_tl.h
+    ${host_tl_scheme}
+)
+init_target(tlgrm_mcp_host_tl)
+target_include_directories(tlgrm_mcp_host_tl PUBLIC ${src_loc})
+target_link_libraries(tlgrm_mcp_host_tl
+PUBLIC
+    tdesktop::td_scheme
+    desktop-app::external_qt
+    desktop-app::lib_base
+)
+target_link_libraries(Telegram PRIVATE tlgrm_mcp_host_tl)
 
 if (NOT DESKTOP_APP_DISABLE_TESTS)
     add_executable(tlgrm_host_tl_tests
-        ${src_loc}/mcp/mcp_host_tl.cpp
         ${src_loc}/mcp/mcp_host_tl_tests.cpp
-        ${host_tl_scheme}
     )
     init_non_host_target(tlgrm_host_tl_tests)
-    target_include_directories(tlgrm_host_tl_tests PRIVATE ${src_loc})
-    target_link_libraries(tlgrm_host_tl_tests
-    PRIVATE
-        tdesktop::td_scheme
-        desktop-app::external_qt
-        desktop-app::lib_base
-    )
+    target_link_libraries(tlgrm_host_tl_tests PRIVATE tlgrm_mcp_host_tl)
     add_test(NAME tlgrm_host_tl_tests COMMAND tlgrm_host_tl_tests)
 endif()
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR}/Telegram PREFIX Resources FILES ${entitlement_sources})
