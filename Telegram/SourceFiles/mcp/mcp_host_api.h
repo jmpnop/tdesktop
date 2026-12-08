@@ -74,10 +74,18 @@ private:
 	[[nodiscard]] QJsonObject modelHistory(const QJsonObject &params) const;
 	[[nodiscard]] QJsonObject modelPeer(const QJsonObject &params) const;
 	[[nodiscard]] QJsonObject modelMessage(const QJsonObject &params) const;
-	[[nodiscard]] static HistoryItem *ResolveItem(const QJsonObject &params);
-	[[nodiscard]] QJsonObject filesDownload(const QJsonObject &params);
-	[[nodiscard]] QJsonObject filesPath(const QJsonObject &params) const;
-	void filesThumb(const QJsonObject &params, Fn<void(QJsonObject)> reply);
+	void withItem(
+		const QJsonObject &params,
+		Fn<void(QJsonObject)> reply,
+		Fn<void(not_null<HistoryItem*>)> done);
+	[[nodiscard]] QJsonObject filesDownload(
+		not_null<HistoryItem*> item,
+		const QJsonObject &params);
+	[[nodiscard]] QJsonObject filesPath(not_null<HistoryItem*> item) const;
+	void filesThumb(
+		not_null<HistoryItem*> item,
+		const QJsonObject &params,
+		Fn<void(QJsonObject)> reply);
 	void checkDownloads();
 	[[nodiscard]] QJsonObject settingsCall(
 		const QString &action,

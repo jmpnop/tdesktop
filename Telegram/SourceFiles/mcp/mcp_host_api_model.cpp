@@ -277,12 +277,4 @@ QJsonObject HostApi::modelMessage(const QJsonObject &params) const {
 			u"The client does not hold that message; use host.invoke"_q);
 }
 
-HistoryItem *HostApi::ResolveItem(const QJsonObject &params) {
-	const auto session = ActiveSession();
-	const auto peer = session ? ResolvePeer(session, params["peer"]) : nullptr;
-	return peer
-		? session->data().message(peer->id, MsgId(params["msg_id"].toInteger()))
-		: nullptr;
-}
-
 } // namespace MCP

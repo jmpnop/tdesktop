@@ -12,9 +12,12 @@
 #include "data/data_media_types.h"
 #include "data/data_photo.h"
 #include "data/data_photo_media.h"
+#include "data/data_session.h"
 #include "history/history.h"
 #include "history/history_item.h"
+#include "main/main_session.h"
 #include "ui/image/image.h"
+#include "apiwrap.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
@@ -56,13 +59,48 @@ constexpr auto kThumbTimeout = crl::time(15000);
 
 } // namespace
 
-QJsonObject HostApi::filesDownload(const QJsonObject &params) {
-	const auto item = ResolveItem(params);
-	const auto media = item ? item->media() : nullptr;
+void HostApi::withItem(
+		const QJsonObject &params,
+		Fn<void(QJsonObject)> reply,
+		Fn<void(not_null<HistoryItem*>)> done) {
+	const auto session = ActiveSession();
+	const auto peer = session
+		? ResolvePeer(session, params["peer"])
+		: nullptr;
+	const auto msgId = MsgId(params["msg_id"].toInteger());
+	if (!session) {
+		reply(Error(u"not_logged_in"_q, u"Tlgrm is not logged in"_q));
+		return;
+	} else if (!peer) {
+		reply(InvalidParams(u"peer: the client does not know that peer"_q));
+		return;
+	} else if (!IsServerMsgId(msgId)) {
+		reply(InvalidParams(u"msg_id: a server message id"_q));
+		return;
+	} else if (const auto item = session->data().message(peer->id, msgId)) {
+		done(item);
+		return;
+	}
+	const auto peerId = peer->id;
+	session->api().requestMessageData(peer, msgId, [=] {
+		if (ActiveSession() != session) {
+			reply(Error(
+				u"account_changed"_q,
+				u"The account changed while the message was loading"_q));
+		} else if (const auto item = session->data().message(peerId, msgId)) {
+			done(item);
+		} else {
+			reply(InvalidParams(u"msg_id: no such message on the server"_q));
+		}
+	});
+}
+
+QJsonObject HostApi::filesDownload(
+		not_null<HistoryItem*> item,
+		const QJsonObject &params) {
+	const auto media = item->media();
 	const auto dir = params["dest_dir"].toString();
-	if (!item) {
-		return InvalidParams(u"peer/msg_id: the client does not hold that message"_q);
-	} else if (!media || (!media->document() && !media->photo())) {
+	if (!media || (!media->document() && !media->photo())) {
 		return InvalidParams(u"msg_id: the message has no file or photo"_q);
 	} else if (dir.isEmpty() || !QFileInfo(dir).isDir()) {
 		return InvalidParams(u"dest_dir: not an existing directory"_q);
@@ -141,12 +179,9 @@ void HostApi::checkDownloads() {
 	}
 }
 
-QJsonObject HostApi::filesPath(const QJsonObject &params) const {
-	const auto item = ResolveItem(params);
-	const auto media = item ? item->media() : nullptr;
-	if (!item) {
-		return InvalidParams(u"peer/msg_id: the client does not hold that message"_q);
-	} else if (!media || (!media->document() && !media->photo())) {
+QJsonObject HostApi::filesPath(not_null<HistoryItem*> item) const {
+	const auto media = item->media();
+	if (!media || (!media->document() && !media->photo())) {
 		return InvalidParams(u"msg_id: the message has no file or photo"_q);
 	}
 	const auto document = media->document();
@@ -159,14 +194,11 @@ QJsonObject HostApi::filesPath(const QJsonObject &params) const {
 }
 
 void HostApi::filesThumb(
+		not_null<HistoryItem*> item,
 		const QJsonObject &params,
 		Fn<void(QJsonObject)> reply) {
-	const auto item = ResolveItem(params);
-	const auto media = item ? item->media() : nullptr;
-	if (!item) {
-		reply(InvalidParams(u"peer/msg_id: the client does not hold that message"_q));
-		return;
-	} else if (!media || (!media->document() && !media->photo())) {
+	const auto media = item->media();
+	if (!media || (!media->document() && !media->photo())) {
 		reply(InvalidParams(u"msg_id: the message has no file or photo"_q));
 		return;
 	}

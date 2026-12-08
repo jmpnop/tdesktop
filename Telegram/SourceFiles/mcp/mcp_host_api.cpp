@@ -144,11 +144,17 @@ void HostApi::call(
 	} else if (method == u"host.model.message"_q) {
 		reply(modelMessage(params));
 	} else if (method == u"host.files.download"_q) {
-		reply(filesDownload(params));
+		withItem(params, reply, [=](not_null<HistoryItem*> item) {
+			reply(filesDownload(item, params));
+		});
 	} else if (method == u"host.files.path"_q) {
-		reply(filesPath(params));
+		withItem(params, reply, [=](not_null<HistoryItem*> item) {
+			reply(filesPath(item));
+		});
 	} else if (method == u"host.files.thumb"_q) {
-		filesThumb(params, std::move(reply));
+		withItem(params, reply, [=](not_null<HistoryItem*> item) {
+			filesThumb(item, params, reply);
+		});
 	} else if (method == u"host.settings.list"_q
 		|| method == u"host.settings.get"_q
 		|| method == u"host.settings.set"_q) {
