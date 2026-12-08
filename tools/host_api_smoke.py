@@ -170,6 +170,19 @@ def main():
         run.expect('events.unsubscribe', 'host.events.unsubscribe', {'subscription': subscription},
             lambda r: result(r)['subscription'] == subscription)
 
+    listed = run.expect('settings.list', 'host.settings.list', {},
+        lambda r: all({'key', 'type', 'value'} <= set(row) for row in result(r)['settings']))
+    if 'result' in listed and result(listed)['settings']:
+        row = result(listed)['settings'][0]
+        run.expect('settings.get', 'host.settings.get', {'key': row['key']},
+            lambda r: result(r)['value'] == row['value'])
+        run.expect('settings.set same value round-trips', 'host.settings.set',
+            {'key': row['key'], 'value': row['value']},
+            lambda r: result(r)['value'] == row['value'])
+        run.expect('settings.set out of range is -32602', 'host.settings.set',
+            {'key': row['key'], 'value': row['max'] + 1}, lambda r: r['error']['code'] == -32602)
+    run.expect('settings.get unknown key is -32602', 'host.settings.get', {'key': 'nope'},
+        lambda r: r['error']['code'] == -32602)
     run.expect('vault.addresses', 'host.vault.addresses', {},
         lambda r: result(r)['addresses'][0]['address'] if 'result' in r
             else error_name(r) == 'wallet_unavailable')

@@ -168,6 +168,10 @@ void HostApi::call(
 		reply(filesPath(params));
 	} else if (method == u"host.files.thumb"_q) {
 		filesThumb(params, std::move(reply));
+	} else if (method == u"host.settings.list"_q
+		|| method == u"host.settings.get"_q
+		|| method == u"host.settings.set"_q) {
+		reply(settingsCall(method.mid(14), params));
 	} else if (method == u"host.vault.addresses"_q) {
 		reply(vaultAddresses());
 	} else if (method == u"host.vault.signData"_q) {

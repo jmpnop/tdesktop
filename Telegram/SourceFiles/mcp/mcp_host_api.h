@@ -79,6 +79,9 @@ private:
 	[[nodiscard]] QJsonObject filesPath(const QJsonObject &params) const;
 	void filesThumb(const QJsonObject &params, Fn<void(QJsonObject)> reply);
 	void checkDownloads();
+	[[nodiscard]] QJsonObject settingsCall(
+		const QString &action,
+		const QJsonObject &params);
 	[[nodiscard]] QJsonObject vaultAddresses() const;
 	void vaultRequest(
 		const QJsonObject &params,
