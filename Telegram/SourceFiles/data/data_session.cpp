@@ -2449,6 +2449,10 @@ rpl::producer<not_null<const HistoryItem*>> Session::itemRemoved() const {
 	return _itemRemoved.events();
 }
 
+rpl::producer<std::vector<FullMsgId>> Session::messagesDeleted() const {
+	return _messagesDeleted.events();
+}
+
 rpl::producer<not_null<const HistoryItem*>> Session::itemRemoved(
 		FullMsgId itemId) const {
 	return itemRemoved(
@@ -3415,6 +3419,13 @@ void Session::processMessagesDeleted(
 		return;
 	}
 
+	if (_messagesDeleted.has_consumers()) {
+		_messagesDeleted.fire(ranges::views::all(
+			data
+		) | ranges::views::transform([&](const MTPint &id) {
+			return FullMsgId(peerId, MsgId(id.v));
+		}) | ranges::to_vector);
+	}
 	auto toDestroy = std::vector<not_null<HistoryItem*>>();
 	auto historiesToCheck = base::flat_set<not_null<History*>>();
 	for (const auto &messageId : data) {
@@ -3443,6 +3454,14 @@ void Session::processMessagesDeleted(
 
 void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
 	Tgw::ClearNonChannelStorage(_session, data);
+	if (_messagesDeleted.has_consumers()) {
+		_messagesDeleted.fire(ranges::views::all(
+			data
+		) | ranges::views::transform([&](const MTPint &id) {
+			const auto item = nonChannelMessage(id.v);
+			return FullMsgId(item ? item->history()->peer->id : PeerId(), MsgId(id.v));
+		}) | ranges::to_vector);
+	}
 	auto toDestroy = std::vector<not_null<HistoryItem*>>();
 	auto historiesToCheck = base::flat_set<not_null<History*>>();
 	for (const auto &messageId : data) {

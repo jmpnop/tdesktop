@@ -1778,6 +1778,7 @@ PRIVATE
     mcp/mcp_host_api.cpp
     mcp/mcp_host_api.h
     mcp/mcp_host_api_common.h
+    mcp/mcp_host_api_events.cpp
     mcp/mcp_host_api_files.cpp
     mcp/mcp_host_api_model.cpp
     mcp/mcp_host_tl.cpp

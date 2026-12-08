@@ -94,7 +94,9 @@ constexpr auto kMaxMessages = 200;
 	return result;
 }
 
-[[nodiscard]] QJsonObject MessageJson(not_null<HistoryItem*> item) {
+} // namespace
+
+QJsonObject Host::MessageJson(not_null<HistoryItem*> item) {
 	auto result = QJsonObject{
 		{ "id", double(item->id.bare) },
 		{ "peer", PeerString(item->history()->peer) },
@@ -121,6 +123,8 @@ constexpr auto kMaxMessages = 200;
 	}
 	return result;
 }
+
+namespace {
 
 [[nodiscard]] QJsonObject DialogJson(not_null<History*> history) {
 	const auto peer = history->peer;

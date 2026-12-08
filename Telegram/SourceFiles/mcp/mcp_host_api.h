@@ -10,7 +10,10 @@
 #include <QtCore/QString>
 
 #include "base/basic_types.h"
+#include "base/flat_map.h"
+#include "base/flat_set.h"
 #include "base/timer.h"
+#include "data/data_peer_id.h"
 
 #include <deque>
 #include <memory>
@@ -49,9 +52,12 @@ public:
 private:
 	struct Subscription {
 		const void *client = nullptr;
-		QString kind;
-		std::deque<QJsonObject> queue;
+		base::flat_set<QString> kinds;
+		std::deque<std::pair<int64, QJsonObject>> queue;
+		int64 nextSeq = 1;
 		int dropped = 0;
+		Fn<void(QJsonObject)> waiter;
+		std::shared_ptr<base::Timer> timer;
 	};
 
 	[[nodiscard]] QJsonObject whoami() const;
@@ -69,20 +75,25 @@ private:
 	[[nodiscard]] QJsonObject filesPath(const QJsonObject &params) const;
 	void filesThumb(const QJsonObject &params, Fn<void(QJsonObject)> reply);
 	void checkDownloads();
+	void startEvents();
+	void bindSessionEvents(Main::Session *session);
 	[[nodiscard]] QJsonObject subscribe(
 		const QJsonObject &params,
 		const void *client);
-	[[nodiscard]] QJsonObject poll(
+	void poll(
 		const QJsonObject &params,
-		const void *client);
+		const void *client,
+		Fn<void(QJsonObject)> reply);
 	[[nodiscard]] QJsonObject unsubscribe(
 		const QJsonObject &params,
 		const void *client);
-	void push(const QJsonObject &event);
+	void deliver(const QString &id);
+	void push(QJsonObject event);
 
 	struct Download {
 		QString job;
 		QString path;
+		QString account;
 		DocumentData *document = nullptr;
 		std::shared_ptr<Data::PhotoMedia> photo;
 		Main::Session *session = nullptr;
@@ -94,6 +105,8 @@ private:
 	base::Timer _downloadTimer;
 	QHash<QString, Subscription> _subscriptions;
 	QString _lastAccount;
+	base::flat_map<PeerId, std::pair<int, int>> _unread;
+	rpl::lifetime _sessionEvents;
 	rpl::lifetime _lifetime;
 
 };

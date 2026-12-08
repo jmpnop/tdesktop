@@ -626,6 +626,7 @@ Story *Stories::parseAndApply(
 	if (list) {
 		result->setAlbumIds(*base::take(list));
 	}
+	session().changes().storyUpdated(result, UpdateFlag::NewAdded);
 
 	if (const auto archive = lookupArchive(peer)) {
 		const auto added = InsertSorted(archive->ids.list, id);

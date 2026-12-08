@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Read-only Host API round trips over the Tlgrm bridge socket: python3 tools/host_api_smoke.py [--socket PATH] [--token-file PATH]
+# Read-only Host API round trips over the Tlgrm bridge socket: python3 tools/host_api_smoke.py [--watch SECONDS --expect-kind storyExpiring]
 
 import argparse
 import json
@@ -61,12 +61,33 @@ def error_name(response):
     return response['error']['message']
 
 
+def watch(bridge, subscription, seconds):
+    import time
+    seen = set()
+    cursor = '0'
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        timeout = int(min(30, max(1, deadline - time.time())) * 1000)
+        response = bridge.call('host.events.poll',
+            {'subscription': subscription, 'cursor': cursor, 'timeout_ms': timeout})
+        if 'result' not in response:
+            print('WATCH poll failed', json.dumps(response)[:300])
+            break
+        for event in result(response)['events']:
+            seen.add(event['kind'])
+            print('EVENT', json.dumps(event, ensure_ascii=False)[:400])
+        cursor = result(response)['cursor']
+    return seen
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--socket', default='/tmp/tlgrm_mcp.sock')
     parser.add_argument('--token-file', default=None)
     parser.add_argument('--download', nargs=2, metavar=('PEER', 'MSG_ID'))
     parser.add_argument('--download-dir', default=None)
+    parser.add_argument('--watch', type=int, default=0, metavar='SECONDS')
+    parser.add_argument('--expect-kind', action='append', default=[])
     args = parser.parse_args()
     token_file = args.token_file or os.path.join(os.path.dirname(args.socket), 'auth_token')
     token = open(token_file).read().strip()
@@ -123,11 +144,37 @@ def main():
     run.expect('model.peer unknown is -32602', 'host.model.peer', {'peer': '1'},
         lambda r: r['error']['code'] == -32602)
 
+    run.expect('events.subscribe unknown kind is -32602', 'host.events.subscribe',
+        {'kinds': ['nope']}, lambda r: r['error']['code'] == -32602)
+    kinds = ['newMessage', 'edit', 'delete', 'mediaExpiring', 'storyExpiring', 'unreadChanged',
+        'accountChanged', 'downloadProgress']
+    events = run.expect('events.subscribe all kinds', 'host.events.subscribe', {'kinds': kinds},
+        lambda r: result(r)['cursor'] == '0' and len(result(r)['kinds']) == len(kinds))
+    if 'result' in events:
+        subscription = result(events)['subscription']
+        run.expect('events.poll empty returns at once', 'host.events.poll',
+            {'subscription': subscription, 'cursor': '0', 'timeout_ms': 0},
+            lambda r: isinstance(result(r)['events'], list) and 'cursor' in result(r))
+        run.expect('events.poll bad cursor is -32602', 'host.events.poll',
+            {'subscription': subscription, 'cursor': '999999'},
+            lambda r: r['error']['code'] == -32602)
+        seen = watch(bridge, subscription, args.watch) if args.watch else set()
+        for kind in args.expect_kind:
+            if kind in seen:
+                run.passed += 1
+                print('PASS', 'event', kind, 'delivered')
+            else:
+                run.failed += 1
+                print('FAIL', 'event', kind, 'not delivered within', args.watch, 's')
+        run.expect('events.unsubscribe', 'host.events.unsubscribe', {'subscription': subscription},
+            lambda r: result(r)['subscription'] == subscription)
+
     if args.download:
         dl_peer, dl_msg = args.download
         target = args.download_dir or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'out', 'host_api_downloads')
         os.makedirs(target, exist_ok=True)
-        sub = run.expect('events.subscribe', 'host.events.subscribe', {'kind': 'downloadProgress'},
+        sub = run.expect('events.subscribe downloadProgress', 'host.events.subscribe',
+            {'kinds': ['downloadProgress']},
             lambda r: 'subscription' in result(r))
         run.expect('files.download', 'host.files.download',
             {'peer': dl_peer, 'msg_id': int(dl_msg), 'dest_dir': os.path.abspath(target)},
@@ -138,8 +185,8 @@ def main():
             lambda r: os.path.exists(result(r)['path']) or r['error']['message'] == 'no_thumbnail')
         if 'result' in sub:
             run.expect('downloadProgress delivered', 'host.events.poll',
-                {'subscription': result(sub)['subscription']},
-                lambda r: isinstance(result(r)['events'], list))
+                {'subscription': result(sub)['subscription'], 'cursor': '0', 'timeout_ms': 10000},
+                lambda r: any(e['kind'] == 'downloadProgress' and e['account'] for e in result(r)['events']))
 
     print('host api smoke: %d passed, %d failed' % (run.passed, run.failed))
     return 1 if run.failed else 0

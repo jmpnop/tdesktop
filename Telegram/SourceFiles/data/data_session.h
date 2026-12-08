@@ -441,6 +441,7 @@ public:
 	[[nodiscard]] rpl::producer<not_null<const HistoryItem*>> itemRemoved(
 		FullMsgId itemId) const;
 	[[nodiscard]] rpl::producer<> sessionDataAboutToBeCleared() const;
+	[[nodiscard]] rpl::producer<std::vector<FullMsgId>> messagesDeleted() const;
 	void notifyItemsAboutToBeDestroyed(
 		const std::vector<not_null<HistoryItem*>> &items);
 	void destroyMessagesWithCacheCleanup(
@@ -1241,6 +1242,7 @@ private:
 	rpl::event_stream<not_null<HistoryItem*>> _itemDataChanges;
 	rpl::event_stream<ReactionsRemoved> _reactionsRemoved;
 	rpl::event_stream<not_null<const HistoryItem*>> _itemRemoved;
+	rpl::event_stream<std::vector<FullMsgId>> _messagesDeleted;
 	rpl::event_stream<> _sessionDataAboutToBeCleared;
 	rpl::event_stream<std::vector<not_null<HistoryItem*>>> _itemsAboutToBeDestroyed;
 	rpl::event_stream<ViewRemoval> _viewAboutToBeRemoved;

@@ -70,6 +70,7 @@ QJsonObject HostApi::filesDownload(const QJsonObject &params) {
 	auto download = std::make_unique<Download>();
 	download->job = QUuid::createUuid().toString(QUuid::WithoutBraces);
 	download->session = &item->history()->session();
+	download->account = AccountName(download->session);
 	if (const auto document = media->document()) {
 		download->document = document;
 		download->path = FreePath(dir, DocumentName(document));
@@ -120,6 +121,7 @@ void HostApi::checkDownloads() {
 		if (state != u"running"_q || received != d.reported) {
 			push(QJsonObject{
 				{ "kind", u"downloadProgress"_q },
+				{ "account", d.account },
 				{ "job", d.job },
 				{ "path", d.path },
 				{ "received", QString::number(received) },

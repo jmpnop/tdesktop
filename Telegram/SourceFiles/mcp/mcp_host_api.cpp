@@ -34,8 +34,6 @@ namespace {
 
 using namespace Host;
 
-constexpr auto kMaxQueuedEvents = 100;
-constexpr auto kAccountChanged = "accountChanged";
 
 [[nodiscard]] bool ForbiddenMethod(const QString &method) {
 	static const auto exact = base::flat_set<QString>{
@@ -100,24 +98,7 @@ constexpr auto kAccountChanged = "accountChanged";
 HostApi::HostApi(Server *server)
 : _server(server)
 , _downloadTimer([=] { checkDownloads(); }) {
-	Core::App().domain().activeSessionValue(
-	) | rpl::on_next([=](Main::Session *session) {
-		const auto account = AccountName(session);
-		if (account == _lastAccount) {
-			return;
-		}
-		const auto previous = std::exchange(_lastAccount, account);
-		push(QJsonObject{
-			{ "kind", QString::fromLatin1(kAccountChanged) },
-			{ "account", account.isEmpty()
-				? QJsonValue(QJsonValue::Null)
-				: QJsonValue(account) },
-			{ "previous", previous.isEmpty()
-				? QJsonValue(QJsonValue::Null)
-				: QJsonValue(previous) },
-			{ "at", QDateTime::currentSecsSinceEpoch() },
-		});
-	}, _lifetime);
+	startEvents();
 }
 
 HostApi::~HostApi() = default;
@@ -189,7 +170,7 @@ void HostApi::call(
 	} else if (method == u"host.events.subscribe"_q) {
 		reply(subscribe(params, client));
 	} else if (method == u"host.events.poll"_q) {
-		reply(poll(params, client));
+		poll(params, client, std::move(reply));
 	} else if (method == u"host.events.unsubscribe"_q) {
 		reply(unsubscribe(params, client));
 	} else {
@@ -398,75 +379,6 @@ QJsonObject HostApi::switchAccount(const QJsonObject &params) {
 	auto result = Identity(session);
 	result["switched"] = switched;
 	return Result(result);
-}
-
-QJsonObject HostApi::subscribe(
-		const QJsonObject &params,
-		const void *client) {
-	const auto kind = params["kind"].toString();
-	if (kind != QString::fromLatin1(kAccountChanged)
-		&& kind != u"downloadProgress"_q) {
-		return Error(
-			u"invalid_params"_q,
-			u"kind must be \"accountChanged\" or \"downloadProgress\""_q);
-	}
-	const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-	_subscriptions.insert(id, Subscription{ .client = client, .kind = kind });
-	return Result(QJsonObject{
-		{ "subscription", id },
-		{ "kind", kind },
-	});
-}
-
-QJsonObject HostApi::poll(const QJsonObject &params, const void *client) {
-	const auto id = params["subscription"].toString();
-	const auto i = _subscriptions.find(id);
-	if (i == _subscriptions.end() || i->client != client) {
-		return Error(
-			u"unknown_subscription"_q,
-			u"No such subscription on this connection"_q);
-	}
-	auto events = QJsonArray();
-	for (auto &event : i->queue) {
-		events.append(std::move(event));
-	}
-	i->queue.clear();
-	auto result = QJsonObject{
-		{ "subscription", id },
-		{ "events", events },
-	};
-	if (i->dropped) {
-		result["dropped"] = std::exchange(i->dropped, 0);
-	}
-	return Result(result);
-}
-
-QJsonObject HostApi::unsubscribe(
-		const QJsonObject &params,
-		const void *client) {
-	const auto id = params["subscription"].toString();
-	const auto i = _subscriptions.find(id);
-	if (i == _subscriptions.end() || i->client != client) {
-		return Error(
-			u"unknown_subscription"_q,
-			u"No such subscription on this connection"_q);
-	}
-	_subscriptions.erase(i);
-	return Result(QJsonObject{ { "subscription", id } });
-}
-
-void HostApi::push(const QJsonObject &event) {
-	const auto kind = event["kind"].toString();
-	for (auto &subscription : _subscriptions) {
-		if (subscription.kind != kind) {
-			continue;
-		}
-		subscription.queue.push_back(event);
-		if (subscription.queue.size() > kMaxQueuedEvents) {
-			subscription.queue.pop_front();
-			++subscription.dropped;
-		}
-	}
 }
 
 } // namespace MCP

@@ -16,6 +16,8 @@
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonObject>
 
+class HistoryItem;
+
 namespace MCP::Host {
 
 constexpr auto kHostErrorCode = -32010;
@@ -77,6 +79,8 @@ constexpr auto kHostErrorCode = -32010;
 	}
 	return session->data().peerLoaded(id);
 }
+
+[[nodiscard]] QJsonObject MessageJson(not_null<HistoryItem*> item);
 
 template <typename Type>
 [[nodiscard]] QJsonValue TlJson(const Type &value, const QString &type) {
