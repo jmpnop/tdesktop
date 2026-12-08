@@ -619,8 +619,7 @@ QJsonObject Server::toolGetChatInfo(const QJsonObject &args) {
 // The raw server-side history API: one page of messages.getHistory straight
 // from Telegram, carrying the chat's TRUE total (`count`) and REAL media byte
 // sizes. This is the API a Rust export engine pages on — it does no exporting
-// itself. Unlike read_messages (local cache) it reaches the whole chat, and
-// unlike the gradual engine's estimate it never lies about the total.
+// itself. Unlike read_messages (local cache) it reaches the whole chat.
 QJsonObject Server::toolGetChatHistory(const QJsonObject &args) {
 	if (!_session) {
 		return toolError("No active session");

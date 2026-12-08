@@ -358,9 +358,6 @@ void Server::stop() {
 		_auditLogger->logSystemEvent("server_stop", "MCP Server stopping");
 	}
 
-	// Cancel any in-progress resume detection scan
-	_resumeScan.reset();
-
 	// Shutdown bot manager first (it holds raw pointers to other components)
 	_botManager.reset();
 
@@ -424,9 +421,6 @@ void Server::clearSession() {
 	fprintf(stderr, "[MCP] clearSession() called (current=%p, initialized=%d)\n",
 		(void*)_session, _sessionComponentsInitialized);
 	fflush(stderr);
-
-	// Cancel any in-progress resume detection scan
-	_resumeScan.reset();
 
 	// Tear down session-dependent components
 	_botManager.reset();
@@ -558,13 +552,9 @@ void Server::initializeSessionComponents() {
 	fprintf(stderr, "[MCP] MessageScheduler initialized\n");
 	fflush(stderr);
 
-	// GradualArchiver - depends on ChatArchiver and Session
 	_gradualArchiver = std::make_unique<GradualArchiver>(this);
 	_gradualArchiver->setMainSession(_session);
 	_gradualArchiver->setDataSession(&_session->data());
-	if (_archiver) {
-		_gradualArchiver->setArchiver(_archiver.get());
-	}
 	fprintf(stderr, "[MCP] GradualArchiver initialized\n");
 	fflush(stderr);
 
@@ -708,358 +698,6 @@ void Server::initializeSessionComponents() {
 	fflush(stderr);
 
 	qInfo() << "MCP: Session set, live data access enabled";
-
-	// DISABLED (fork policy): do NOT auto-resume exports on startup.
-	//
-	// This fork exports HEADLESSLY through TeleBox's engine (get_chat_history ->
-	// JSONL); the client must never auto-open the NATIVE export panel. The
-	// auto-resume re-summoned a previously-queued native export on EVERY client
-	// restart (observed: a 15,655-message export of a channel kept restarting
-	// each time the client was relaunched, downloading media unbidden). Leaving
-	// the call out makes that structurally impossible; a resume, if ever wanted,
-	// is an explicit user action, not a silent startup side effect.
-	// tryAutoResumeExport();  // intentionally not called — see above
-}
-
-void Server::tryAutoResumeExport() {
-	// Gate: wait for the main window to exist before opening an export
-	// panel.  Without a main window the panel becomes the only window
-	// and the app exits when it closes.
-	//
-	// Uses a 200ms polling timer that self-destructs once the window
-	// is ready (or after ~30s max).  This is a lightweight promise:
-	// "when activeWindow() != nullptr, run the resume logic once."
-	auto self = QPointer<Server>(this);
-	auto *timer = new QTimer(this);
-	auto *tries = new int(0);
-	connect(timer, &QTimer::timeout, this, [self, timer, tries]() {
-		if (!self || !self->_session) {
-			timer->stop();
-			timer->deleteLater();
-			delete tries;
-			return;
-		}
-		if (++(*tries) > 150) { // 150 × 200ms = 30s max
-			qWarning() << "[MCP] Auto-resume: gave up waiting for main window";
-			timer->stop();
-			timer->deleteLater();
-			delete tries;
-			return;
-		}
-		if (!Core::App().activeWindow()) return; // not ready yet
-		if (Core::App().exportManager().inProgress()) {
-			timer->stop();
-			timer->deleteLater();
-			delete tries;
-			return;
-		}
-
-		// --- Window is ready.  Stop polling and run resume. ---
-		timer->stop();
-		timer->deleteLater();
-		delete tries;
-
-		// --- Primary: TDF binary storage ---
-		auto settings = self->_session->local().readExportSettings();
-		settings.gradualMode = true;
-		if (settings.singlePeerResumeFromId > 0
-			&& !settings.resumeExportDir.isEmpty()) {
-
-			if (!QDir(settings.resumeExportDir).exists()) {
-				qInfo() << "[MCP] Resume dir gone, skipping TDF auto-resume:"
-					<< settings.resumeExportDir;
-			} else {
-				const auto peerId = settings.singlePeer.match(
-					[](const MTPDinputPeerUser &data) {
-						return peerFromUser(data.vuser_id().v);
-					}, [](const MTPDinputPeerUserFromMessage &data) {
-						return peerFromUser(data.vuser_id().v);
-					}, [](const MTPDinputPeerChat &data) {
-						return peerFromChat(data.vchat_id().v);
-					}, [](const MTPDinputPeerChannel &data) {
-						return peerFromChannel(data.vchannel_id().v);
-					}, [](const MTPDinputPeerChannelFromMessage &data) {
-						return peerFromChannel(data.vchannel_id().v);
-					}, [self](const MTPDinputPeerSelf &) {
-						return self->_session->userPeerId();
-					}, [](const MTPDinputPeerEmpty &) {
-						return PeerId(0);
-					});
-				if (peerId) {
-					const auto peer = self->resolvePeer(peerId);
-					if (!peer) {
-						// The peer's dialog is not loaded this early in
-						// startup, so resolvePeer returns null. Passing that to
-						// startAutoExport (which takes not_null<PeerData*>)
-						// asserts and crashes the whole client on launch
-						// whenever an export is resumable. Skip instead: the
-						// export can be restarted from the UI once loaded.
-						qInfo() << "[MCP] Auto-resume (TDF): peer" << peerId.value
-							<< "not loaded yet; skipping to avoid a null deref";
-						return;
-					}
-					qInfo() << "[MCP] Auto-resuming export (TDF) for peer"
-						<< peer->name() << "from message"
-						<< settings.singlePeerResumeFromId
-						<< "(" << settings.singlePeerResumeSkipCount
-						<< "messages done)";
-					Core::App().exportManager().startAutoExport(
-						peer, settings);
-					return;
-				}
-			}
-		}
-
-		// --- Secondary: scan export dirs for resume_state.json ---
-		const auto basePath = File::DefaultDownloadPath(
-			gsl::make_not_null(self->_session));
-		QDir baseDir(basePath);
-		if (!baseDir.exists()) return;
-
-		QDateTime bestTime;
-		QJsonObject bestJson;
-
-		const auto subdirs = baseDir.entryList(
-			QDir::Dirs | QDir::NoDotAndDotDot);
-		for (const auto &sub : subdirs) {
-			const auto jsonPath = baseDir.absoluteFilePath(
-				sub + QStringLiteral("/resume_state.json"));
-			// Shared parser. This read the counters with QJsonValue::toInt(),
-			// which yields 0 for a value stored as a string -- so the
-			// `total <= 0` test below rejected every record and this path
-			// never resumed anything.
-			const auto state = Export::ReadResumeState(
-				baseDir.absoluteFilePath(sub));
-			if (!state) continue;
-
-			const auto written = state->messagesWritten;
-			const auto total = state->messagesTotal;
-			if (total <= 0 || written >= total) continue;
-
-			const auto updatedAt = QDateTime::fromString(
-				state->updatedAt, Qt::ISODate);
-			const auto obj = QJsonDocument::fromJson(
-				SerializeResumeState(*state)).object();
-			if (updatedAt.isValid()
-				&& (!bestTime.isValid() || updatedAt > bestTime)) {
-				bestTime = updatedAt;
-				bestJson = obj;
-			}
-		}
-
-		// --- Fragment-based fallback ---
-		if (bestJson.isEmpty()) {
-			QString bestFragDir;
-			int32 bestFragMsgId = 0;
-			int32 bestFragCount = 0;
-			PeerData *bestFragPeer = nullptr;
-			QDateTime bestFragTime;
-
-			for (const auto &sub : subdirs) {
-				QDir fragDir(baseDir.absoluteFilePath(
-					sub + QStringLiteral("/_fragments")));
-				if (!fragDir.exists()) continue;
-
-				const auto frags = fragDir.entryList(
-					QStringList() << QStringLiteral("*.frag"),
-					QDir::Files,
-					QDir::Name);
-				if (frags.isEmpty()) continue;
-
-				const auto lastFrag = frags.last();
-				const auto fragBase = lastFrag.chopped(5);
-				const auto uPos = fragBase.indexOf('_');
-				if (uPos < 0) continue;
-
-				bool okId = false;
-				const auto msgId = fragBase.mid(uPos + 1).toInt(&okId);
-				if (!okId || msgId <= 0) continue;
-
-				const auto firstDash = sub.indexOf('-');
-				if (firstDash < 0) continue;
-				const auto typeStr = sub.left(firstDash);
-
-				static const QRegularExpression dateRe(
-					QStringLiteral("-(\\d{8})-(\\d{6})$"));
-				const auto dateMatch = dateRe.match(sub);
-				if (!dateMatch.hasMatch()) continue;
-
-				const auto nameStr = sub.mid(
-					firstDash + 1,
-					dateMatch.capturedStart() - firstDash - 1);
-
-				const auto dirTime = QDateTime(
-					QDate::fromString(
-						dateMatch.captured(1),
-						QStringLiteral("ddMMyyyy")),
-					QTime::fromString(
-						dateMatch.captured(2),
-						QStringLiteral("HHmmss")));
-
-				PeerData *matchedPeer = nullptr;
-				auto chatsList = self->_session->data().chatsList();
-				if (chatsList) {
-					auto indexed = chatsList->indexed();
-					if (indexed) {
-						for (const auto &row : *indexed) {
-							if (!row) continue;
-							auto thread = row->thread();
-							if (!thread) continue;
-							auto peer = thread->peer();
-							if (!peer) continue;
-
-							QString expectedType;
-							if (peer->isChannel()) {
-								expectedType = peer->asChannel()->isBroadcast()
-									? QStringLiteral("Channel")
-									: QStringLiteral("Group");
-							} else if (peer->isChat()) {
-								expectedType = QStringLiteral("Group");
-							} else {
-								expectedType = QStringLiteral("Chat");
-							}
-							if (typeStr != expectedType) continue;
-
-							auto safeName = peer->name();
-							safeName.replace(
-								QRegularExpression(
-									QStringLiteral("[<>:\"/\\\\|?*\\x00-\\x1f]")),
-								QStringLiteral("_"));
-							safeName.replace(' ', '_');
-							while (safeName.startsWith('.')
-								|| safeName.startsWith('_')) {
-								safeName = safeName.mid(1);
-							}
-							while (safeName.endsWith('.')
-								|| safeName.endsWith('_')) {
-								safeName.chop(1);
-							}
-							if (safeName.length() > 50) {
-								safeName = safeName.left(50);
-							}
-							if (safeName.isEmpty()) {
-								safeName = QStringLiteral("Unknown");
-							}
-
-							if (safeName == nameStr) {
-								matchedPeer = peer;
-								break;
-							}
-						}
-					}
-				}
-				if (!matchedPeer) continue;
-
-				if (dirTime.isValid()
-					&& (!bestFragTime.isValid()
-						|| dirTime > bestFragTime)) {
-					bestFragTime = dirTime;
-					bestFragDir = baseDir.absoluteFilePath(sub);
-					bestFragMsgId = msgId;
-					bestFragCount = static_cast<int32>(frags.size());
-					bestFragPeer = matchedPeer;
-				}
-			}
-
-			if (bestFragPeer && bestFragMsgId > 0) {
-				auto rs = self->_session->local().readExportSettings();
-				rs.gradualMode = true;
-				rs.singlePeer = bestFragPeer->input();
-				rs.singlePeerResumeFromId = bestFragMsgId;
-				rs.singlePeerResumeSkipCount = bestFragCount;
-				rs.resumeExportDir = bestFragDir;
-
-				QDir parentDir(bestFragDir);
-				parentDir.cdUp();
-				rs.path = parentDir.absolutePath();
-
-				qInfo() << "[MCP] Auto-resuming export (fragments)"
-					<< "for peer" << bestFragPeer->name()
-					<< "from message" << bestFragMsgId
-					<< "(" << bestFragCount << "messages done)";
-
-				Core::App().exportManager().startAutoExport(
-					bestFragPeer, rs);
-			}
-			return;
-		}
-
-		// --- Resume from JSON ---
-		const auto peerIdStr = bestJson[QStringLiteral("peer_id")].toString();
-		bool ok = false;
-		const auto rawId = peerIdStr.toULongLong(&ok);
-		if (!ok || rawId == 0) return;
-
-		const auto peerId = PeerId(PeerIdHelper(rawId));
-		const auto peer = self->resolvePeer(peerId);
-		if (!peer) {
-			// Same startup null-peer hazard as the TDF branch: startAutoExport
-			// takes not_null<PeerData*>, so a null here crashes the client on
-			// launch. Skip the auto-resume; it can be restarted from the UI.
-			qInfo() << "[MCP] Auto-resume (JSON): peer" << rawId
-				<< "not loaded yet; skipping to avoid a null deref";
-			return;
-		}
-
-		auto rs = self->_session->local().readExportSettings();
-		rs.gradualMode = true;
-
-		// Reconstruct MTPInputPeer from the JSON's serialized fields.
-		// TDF settings may point to a different peer (the last export),
-		// so we must use the JSON data for the correct peer + access hash.
-		const auto inputType = bestJson[QStringLiteral("input_peer_type")].toString();
-		const auto inputId = bestJson[QStringLiteral("input_peer_id")].toString().toULongLong();
-		const auto inputHash = bestJson[QStringLiteral("input_peer_hash")].toString().toLongLong();
-		if (inputType == QStringLiteral("channel") && inputId > 0) {
-			rs.singlePeer = MTP_inputPeerChannel(
-				MTP_long(inputId), MTP_long(inputHash));
-		} else if (inputType == QStringLiteral("user") && inputId > 0) {
-			rs.singlePeer = MTP_inputPeerUser(
-				MTP_long(inputId), MTP_long(inputHash));
-		} else if (inputType == QStringLiteral("chat") && inputId > 0) {
-			rs.singlePeer = MTP_inputPeerChat(MTP_long(inputId));
-		} else {
-			// Fallback: try peer->input() (works if peer is resolved)
-			rs.singlePeer = peer->input();
-		}
-		rs.singlePeerResumeFromId = bestJson[
-			QStringLiteral("last_message_id")].toInt();
-		rs.singlePeerResumeSkipCount = bestJson[
-			QStringLiteral("messages_written")].toInt();
-
-		const auto exportDir = bestJson[QStringLiteral("export_dir")].toString();
-		if (!exportDir.isEmpty() && QDir(exportDir).exists()) {
-			rs.resumeExportDir = exportDir;
-		} else {
-			for (const auto &s : subdirs) {
-				const auto jp = baseDir.absoluteFilePath(
-					s + QStringLiteral("/resume_state.json"));
-				const auto st = Export::ReadResumeState(
-					baseDir.absoluteFilePath(s));
-				if (st && QString::number(st->peerId) == peerIdStr) {
-					rs.resumeExportDir = baseDir.absoluteFilePath(s);
-					break;
-				}
-			}
-		}
-
-		if (rs.resumeExportDir.isEmpty()) return;
-
-		QDir parentDir(rs.resumeExportDir);
-		parentDir.cdUp();
-		rs.path = parentDir.absolutePath();
-
-		const auto peerName = bestJson[QStringLiteral("peer_name")].toString();
-		qInfo() << "[MCP] Auto-resuming export (JSON) for peer"
-			<< (peerName.isEmpty() ? peer->name() : peerName)
-			<< "from message" << rs.singlePeerResumeFromId
-			<< "(" << rs.singlePeerResumeSkipCount << "messages done,"
-			<< bestJson[QStringLiteral("messages_total")].toInt()
-			<< "total)";
-
-		Core::App().exportManager().startAutoExport(peer, rs);
-	});
-	timer->start(200);
 }
 
 void Server::startStdioTransport() {
@@ -1504,8 +1142,6 @@ void Server::initializeToolHandlers() {
 	_toolHandlers["get_message_history"] = [this](const QJsonObject &args) { return toolGetMessageHistory(args); };
 	_toolHandlers["get_retention_stats"] = [this](const QJsonObject &args) { return toolGetRetentionStats(args); };
 	_toolHandlers["list_message_history"] = [this](const QJsonObject &args) { return toolListMessageHistory(args); };
-	_toolHandlers["export_chat"] = [this](const QJsonObject &args) { return toolExportChat(args); };
-	_toolHandlers["get_export_status"] = [this](const QJsonObject &args) { return toolGetExportStatus(args); };
 	_toolHandlers["list_archived_chats"] = [this](const QJsonObject &args) { return toolListArchivedChats(args); };
 	_toolHandlers["get_archive_stats"] = [this](const QJsonObject &args) { return toolGetArchiveStats(args); };
 	_toolHandlers["configure_ephemeral_capture"] = [this](const QJsonObject &args) { return toolConfigureEphemeralCapture(args); };
@@ -1513,17 +1149,6 @@ void Server::initializeToolHandlers() {
 	_toolHandlers["get_ephemeral_messages"] = [this](const QJsonObject &args) { return toolGetEphemeralMessages(args); };
 	_toolHandlers["search_archive"] = [this](const QJsonObject &args) { return toolSearchArchive(args); };
 	_toolHandlers["purge_archive"] = [this](const QJsonObject &args) { return toolPurgeArchive(args); };
-
-	// GRADUAL EXPORT TOOLS
-	_toolHandlers["start_gradual_export"] = [this](const QJsonObject &args) { return toolStartGradualExport(args); };
-	_toolHandlers["get_gradual_export_status"] = [this](const QJsonObject &args) { return toolGetGradualExportStatus(args); };
-	_toolHandlers["pause_gradual_export"] = [this](const QJsonObject &args) { return toolPauseGradualExport(args); };
-	_toolHandlers["resume_gradual_export"] = [this](const QJsonObject &args) { return toolResumeGradualExport(args); };
-	_toolHandlers["cancel_gradual_export"] = [this](const QJsonObject &args) { return toolCancelGradualExport(args); };
-	_toolHandlers["get_gradual_export_config"] = [this](const QJsonObject &args) { return toolGetGradualExportConfig(args); };
-	_toolHandlers["set_gradual_export_config"] = [this](const QJsonObject &args) { return toolSetGradualExportConfig(args); };
-	_toolHandlers["queue_gradual_export"] = [this](const QJsonObject &args) { return toolQueueGradualExport(args); };
-	_toolHandlers["get_gradual_export_queue"] = [this](const QJsonObject &args) { return toolGetGradualExportQueue(args); };
 
 	// Deleted account archiving tools
 	_toolHandlers["list_deleted_accounts"] = [this](const QJsonObject &args) { return toolListDeletedAccounts(args); };
@@ -2035,7 +1660,6 @@ void Server::initializeToolHandlers() {
 	_toolHandlers["transfer_group_ownership"] = [this](const QJsonObject &args) { return toolTransferGroupOwnership(args); };
 	_toolHandlers["craft_star_gift"] = [this](const QJsonObject &args) { return toolCraftStarGift(args); };
 	_toolHandlers["get_craft_options"] = [this](const QJsonObject &args) { return toolGetCraftOptions(args); };
-	_toolHandlers["export_topic"] = [this](const QJsonObject &args) { return toolExportTopic(args); };
 }
 
 
@@ -2055,6 +1679,5 @@ void Server::initializeToolHandlers() {
 // mcp_wallet_tools.cpp      - Wallet features
 // mcp_stars_tools.cpp       - Stars features
 // mcp_settings_tools.cpp    - Profile/privacy/security settings
-// mcp_gradual_tools.cpp     - Gradual export tools
 
 } // namespace MCP

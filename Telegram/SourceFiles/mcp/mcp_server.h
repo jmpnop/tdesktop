@@ -133,11 +133,6 @@ private:
 	// Heavy initialization called from event loop, not during session creation
 	void initializeSessionComponents();
 
-	// Auto-resume interrupted exports once the main window is ready.
-	// Called from setSession(); waits for activeWindow() to become
-	// non-null via a polling timer, then runs the resume logic once.
-	void tryAutoResumeExport();
-
 	// Initialize server capabilities
 	void initializeCapabilities();
 
@@ -216,13 +211,11 @@ private:
 	QJsonObject toolSearchMessages(const QJsonObject &args);
 	QJsonObject toolGetUserInfo(const QJsonObject &args);
 
-	// Archive tools (10 tools - includes ephemeral capture + export status)
+	// Archive tools (ephemeral capture included)
 	QJsonObject toolArchiveChat(const QJsonObject &args);
 	QJsonObject toolGetMessageHistory(const QJsonObject &args);
 	QJsonObject toolGetRetentionStats(const QJsonObject &args);
 	QJsonObject toolListMessageHistory(const QJsonObject &args);
-	QJsonObject toolExportChat(const QJsonObject &args);
-	QJsonObject toolGetExportStatus(const QJsonObject &args);
 	QJsonObject toolListArchivedChats(const QJsonObject &args);
 	QJsonObject toolGetArchiveStats(const QJsonObject &args);
 	QJsonObject toolConfigureEphemeralCapture(const QJsonObject &args);
@@ -662,11 +655,6 @@ private:
 	QJsonObject toolTransferGroupOwnership(const QJsonObject &args);
 	QJsonObject toolCraftStarGift(const QJsonObject &args);
 	QJsonObject toolGetCraftOptions(const QJsonObject &args);
-	QJsonObject toolExportTopic(const QJsonObject &args);
-	void processTopicMessages(
-		const QVector<MTPMessage> &messages,
-		const QString &format,
-		QJsonObject &result);
 
 	// ============================================================
 	// ADDITIONAL TOOL IMPLEMENTATIONS (missing from original)
@@ -790,19 +778,6 @@ private:
 
 	// Testing tools
 	QJsonObject toolTestAway(const QJsonObject &args);
-
-	// ============================================================
-	// GRADUAL EXPORT TOOLS (7 tools)
-	// ============================================================
-	QJsonObject toolStartGradualExport(const QJsonObject &args);
-	QJsonObject toolGetGradualExportStatus(const QJsonObject &args);
-	QJsonObject toolPauseGradualExport(const QJsonObject &args);
-	QJsonObject toolResumeGradualExport(const QJsonObject &args);
-	QJsonObject toolCancelGradualExport(const QJsonObject &args);
-	QJsonObject toolGetGradualExportConfig(const QJsonObject &args);
-	QJsonObject toolSetGradualExportConfig(const QJsonObject &args);
-	QJsonObject toolQueueGradualExport(const QJsonObject &args);
-	QJsonObject toolGetGradualExportQueue(const QJsonObject &args);
 
 	// Deleted account archiving tools
 	QJsonObject toolListDeletedAccounts(const QJsonObject &args);
@@ -1011,25 +986,6 @@ private:
 	// Extract message data to JSON - reduces code duplication
 	QJsonObject extractMessageJson(HistoryItem *item);
 
-	// Auto-detect resume point from previous gradual export output
-	int32 autoDetectResumeId(not_null<PeerData*> peer,
-		QString *exportDirOut = nullptr,
-		int32 *skipCountOut = nullptr);
-
-	// Async resume detection by scanning channel documents via API
-	void startResumeDetection(
-		PeerData *peer,
-		const QSet<QString> &filenames,
-		const QSet<QString> &normalizedNames,
-		const QMultiMap<qint64, QString> &sizeMap,
-		const QString &existingExportDir,
-		const QJsonObject &exportArgs);
-	void fetchNextDocumentBatch();
-	void processDocumentBatch(const MTPmessages_Messages &result);
-
-	// Filename sanitizer (used by autoDetectResumeId)
-	static QString sanitizeForFilename(const QString &name);
-
 	// Tool dispatcher type alias
 	using ToolHandler = std::function<QJsonObject(const QJsonObject&)>;
 
@@ -1087,30 +1043,6 @@ private:
 
 	// RPL lifetime for session event subscriptions
 
-	// Normalize filename for fuzzy matching: lowercase, strip non-alnum
-	static QString normalizeFilename(const QString &name);
-
-	// Async resume detection state (scans channel messages to match filenames)
-	struct ResumeDetectScan {
-		PeerData *peer = nullptr;
-		QSet<QString> exportedFilenames;       // raw disk filenames
-		QSet<QString> normalizedDiskNames;     // normalized for fuzzy match
-		QMultiMap<qint64, QString> diskSizeToName;  // file size → name(s)
-		int32 lowestMatchedId = INT32_MAX;
-		int32 highestMatchedId = 0;
-		int matchCount = 0;
-		int32 offsetId = 0;
-		int batchesScanned = 0;
-		int batchOfFirstMatch = -1;  // batch# when first match found
-		int totalDocsScanned = 0;
-		QString exportDirPath;  // existing dir to resume into
-		int totalChannelMessages = 0;
-		int totalMessagesSeen = 0;
-		int messagesBeforeFirstMatch = 0;  // all msgs in batches before first match
-		int messagesAboveInMatchBatches = 0;  // msgs above resume in match+ batches
-		QJsonObject originalArgs;
-	};
-	std::unique_ptr<ResumeDetectScan> _resumeScan;
 };
 
 } // namespace MCP
