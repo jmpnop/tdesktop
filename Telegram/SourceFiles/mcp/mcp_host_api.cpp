@@ -42,9 +42,9 @@ constexpr auto kAccountChanged = "accountChanged";
 		u"account.deleteAccount"_q,
 		u"account.updatePasswordSettings"_q,
 		u"account.resetPassword"_q,
-		u"account.resetAuthorization"_q,
 		u"account.initTakeoutSession"_q,
 		u"account.finishTakeoutSession"_q,
+		u"invokeWithTakeout"_q,
 		u"upload.getFile"_q,
 		u"upload.getCdnFile"_q,
 		u"upload.getCdnFileHashes"_q,
@@ -209,16 +209,18 @@ void HostApi::invoke(const QJsonObject &params, Fn<void(QJsonObject)> reply) {
 			u"not_logged_in"_q,
 			u"Tlgrm is not logged in to any account"_q));
 		return;
+	} else if (ForbiddenMethod(method)) {
+		reply(Error(
+			u"forbidden_method"_q,
+			(method.startsWith(u"upload."_q)
+				? u"%1 is not available through host.invoke; use host.files"_q
+				: u"%1 is not available through host.invoke"_q).arg(method),
+			QJsonObject{ { "method", method } }));
+		return;
 	} else if (!function) {
 		reply(InvalidParams(u"method: unknown TL function \"%1\" at layer %2"_q
 			.arg(method)
 			.arg(HostTl::kSchemeLayer)));
-		return;
-	} else if (ForbiddenMethod(method)) {
-		reply(Error(
-			u"forbidden_method"_q,
-			u"%1 is not available through host.invoke"_q.arg(method),
-			QJsonObject{ { "method", method } }));
 		return;
 	}
 	auto call = HostTl::EncodeCall(*function, params["params"].toObject());
