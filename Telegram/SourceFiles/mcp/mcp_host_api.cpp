@@ -11,7 +11,6 @@
 #include "mcp/mcp_server.h"
 #include "api/api_updates.h"
 #include "apiwrap.h"
-#include "base/flat_set.h"
 #include "core/application.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
@@ -34,24 +33,6 @@ namespace MCP {
 namespace {
 
 using namespace Host;
-
-
-[[nodiscard]] bool ForbiddenMethod(const QString &method) {
-	static const auto exact = base::flat_set<QString>{
-		u"account.deleteAccount"_q,
-		u"account.updatePasswordSettings"_q,
-		u"account.resetPassword"_q,
-		u"account.initTakeoutSession"_q,
-		u"account.finishTakeoutSession"_q,
-		u"invokeWithTakeout"_q,
-		u"upload.getFile"_q,
-		u"upload.getCdnFile"_q,
-		u"upload.getCdnFileHashes"_q,
-		u"upload.reuploadCdnFile"_q,
-		u"upload.getFileHashes"_q,
-	};
-	return exact.contains(method) || method.startsWith(u"auth."_q);
-}
 
 [[nodiscard]] QString MaskedPhone(const QString &phone) {
 	if (phone.size() <= 5) {
@@ -200,14 +181,6 @@ void HostApi::invoke(const QJsonObject &params, Fn<void(QJsonObject)> reply) {
 		reply(Error(
 			u"not_logged_in"_q,
 			u"Tlgrm is not logged in to any account"_q));
-		return;
-	} else if (ForbiddenMethod(method)) {
-		reply(Error(
-			u"forbidden_method"_q,
-			(method.startsWith(u"upload."_q)
-				? u"%1 is not available through host.invoke; use host.files"_q
-				: u"%1 is not available through host.invoke"_q).arg(method),
-			QJsonObject{ { "method", method } }));
 		return;
 	} else if (!function) {
 		reply(InvalidParams(u"method: unknown TL function \"%1\" at layer %2"_q
