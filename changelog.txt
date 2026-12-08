@@ -1,3 +1,7 @@
+7.5.1f (08.12.26)
+
+- host.files download, path and thumb load a message the client does not hold from the server first.
+
 7.5.1e (08.12.26)
 
 - host.invoke is a pure passthrough: the client refuses no method, and Telegram's own errors come back as they are.
