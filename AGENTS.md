@@ -11,6 +11,7 @@ These rules belong to the Tlgrm fork and override anything in the upstream guide
 3. Every MCP feature is implemented in TeleBox, in the plugin for its user story. TeleBox's plugins are organized by user stories; each feature goes into the plugin for the story it serves (an existing plugin changed, or a new one added for a new story), with an interface for that story, built on Host API primitives. That work belongs to TeleBox, not to this repository.
 4. The client's existing MCP tool set is frozen and only shrinks. A tool stays until its feature moves to a TeleBox plugin, then it is deleted from the client. `tools/release_lock.py` in tlgrm refuses any client tool outside the frozen allowlist at commit, build and publish.
 5. "Catch up with upstream Telegram" means all three: merge the new upstream base, expose every new upstream capability through the Host API here, and implement each new feature in TeleBox in the plugin for its user story. It never means adding MCP tools to Tlgrm.
+6. Moving a feature out of the client is ordered: implement it in a TeleBox plugin, verify it at parity, and only then delete the client copy. Never delete before parity.
 
 ## AI Tasks
 
