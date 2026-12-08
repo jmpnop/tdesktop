@@ -28,6 +28,7 @@ RBAC::RBAC(QObject *parent)
 	registerToolPermissions("list_chats", {Permission::ReadChats});
 	registerToolPermissions("get_chat_info", {Permission::ReadChats});
 	registerToolPermissions("archive_chat", {Permission::WriteArchive});
+	registerToolPermissions("export_chat", {Permission::ExportArchive});
 	registerToolPermissions("get_analytics", {Permission::ReadAnalytics});
 	registerToolPermissions("schedule_message", {Permission::ManageScheduler});
 	registerToolPermissions("get_audit_log", {Permission::ViewAuditLog});

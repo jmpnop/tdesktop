@@ -1788,6 +1788,7 @@ PRIVATE
     mcp/mcp_core_tools.cpp
     mcp/mcp_deleted_account_tools.cpp
     mcp/mcp_download_tools.cpp
+    mcp/mcp_gradual_tools.cpp
     mcp/mcp_helpers.h
     mcp/mcp_message_ops.cpp
     mcp/mcp_premium_tools.cpp

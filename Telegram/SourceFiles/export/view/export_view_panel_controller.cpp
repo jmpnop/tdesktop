@@ -289,6 +289,17 @@ void PanelController::showSettings() {
 	_panel->showInner(std::move(settings));
 }
 
+void PanelController::startExportNow(const Settings &settings) {
+	*_settings = settings;
+	ensurePanel();
+	showProgress();
+	// This path is used by MCP auto-start — keep the panel visible
+	// even when the main window takes focus, so it doesn't hide and
+	// trigger app exit when there are no other visible windows.
+	_panel->setHideOnDeactivate(false);
+	_process->startExport(*_settings, PrepareEnvironment(_session));
+}
+
 void PanelController::showError(const ApiErrorState &error) {
 	LOG(("Export Info: API Error '%1'.").arg(error.data.type()));
 

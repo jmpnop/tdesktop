@@ -99,6 +99,8 @@ struct Settings {
 
 	TimeId availableAt = 0;
 
+	bool gradualMode = false;
+
 	bool onlySinglePeer() const {
 		return singlePeer.type() != mtpc_inputPeerEmpty;
 	}

@@ -15,6 +15,9 @@ QJsonObject Server::toolListDeletedAccounts(const QJsonObject &args) {
 			_gradualArchiver->setMainSession(_session);
 			_gradualArchiver->setDataSession(&_session->data());
 		}
+		if (_archiver) {
+			_gradualArchiver->setArchiver(_archiver.get());
+		}
 	}
 
 	auto deleted = _gradualArchiver->scanDeletedAccounts();
@@ -91,9 +94,13 @@ QJsonObject Server::toolArchiveDeletedAccounts(const QJsonObject &args) {
 			_gradualArchiver->setMainSession(_session);
 			_gradualArchiver->setDataSession(&_session->data());
 		}
+		if (_archiver) {
+			_gradualArchiver->setArchiver(_archiver.get());
+		}
 	}
 
 	GradualArchiveConfig config;
+	config.forwardMode = true;
 	config.respectActiveHours = false; // Don't pause for active hours in archive mode
 
 	if (args.contains("group_title")) {

@@ -25,6 +25,8 @@ class Session;
 
 namespace MCP {
 
+class ChatArchiver;
+
 // Configuration for gradual/covert archiving
 struct GradualArchiveConfig {
 	// Timing parameters (all in milliseconds)
@@ -52,7 +54,13 @@ struct GradualArchiveConfig {
 	bool stopOnFloodWait = true;  // Stop if rate limited
 	int maxRetries = 3;           // Max retries on error
 
+	// Export settings
+	bool autoExportOnComplete = true;
+	QString exportFormat = "html"; // html, markdown, or both
+	QString exportPath;
+
 	// Forward mode (deleted account archiving)
+	bool forwardMode = false;              // Forward to group instead of archiving to SQLite
 	qint64 forwardTargetGroupId = 0;       // Target group peer ID for forwarding
 	bool addDateHeaders = true;            // Embed date hashtag in every message
 	QString dateHeaderFormat = "#d%1";     // %1 = YYYYMMDD; needs letter prefix for clickable hashtag
@@ -122,13 +130,24 @@ public:
 	explicit GradualArchiver(QObject *parent = nullptr);
 	~GradualArchiver();
 
+	void setArchiver(ChatArchiver *archiver) { _archiver = archiver; }
 	void setDataSession(Data::Session *session) { _session = session; }
 	void setMainSession(Main::Session *mainSession) { _mainSession = mainSession; }
+
+	// Start gradual archiving of a chat
+	bool startGradualArchive(
+		qint64 chatId,
+		const GradualArchiveConfig &config = GradualArchiveConfig{});
 
 	// Control methods
 	void pause();
 	void resume();
 	void cancel();
+
+	// Queue multiple chats
+	bool queueChat(qint64 chatId, const GradualArchiveConfig &config);
+	void clearQueue();
+	QJsonArray getQueue() const;
 
 	// Deleted account archiving
 	QVector<DeletedAccountChat> scanDeletedAccounts();
@@ -143,12 +162,15 @@ public:
 	// Configuration
 	void setConfig(const GradualArchiveConfig &config) { _config = config; }
 	GradualArchiveConfig config() const { return _config; }
+	QJsonObject configJson() const;
+	bool loadConfigFromJson(const QJsonObject &json);
 
 Q_SIGNALS:
 	void progressChanged(int archived, int total);
 	void stateChanged(GradualArchiveStatus::State state);
 	void batchCompleted(int batchSize, int totalArchived);
 	void archiveCompleted(qint64 chatId, int totalMessages);
+	void exportReady(const QString &path);
 	void error(const QString &message);
 	void rateLimited(int waitSeconds);
 	void operationLog(const QString &message); // Real-time operation log for UI
@@ -161,12 +183,6 @@ private Q_SLOTS:
 	void resetDailyCounter();
 
 private:
-	bool startGradualArchive(
-		qint64 chatId,
-		const GradualArchiveConfig &config);
-	QJsonObject configJson() const;
-	bool loadConfigFromJson(const QJsonObject &json);
-
 	// Timing helpers
 	int calculateNextDelay();
 	int calculateBatchSize();
@@ -174,10 +190,14 @@ private:
 	int calculateReadingTime(int messageLength);
 
 	// Archive helpers
+	bool fetchBatch(int limit, qint64 offsetId);
 	void fetchBatchFromServer(int limit, qint64 offsetId);
+	void processServerMessages(const QVector<HistoryItem*> &messages, int limit);
 	void handleFloodWait(int seconds);
 	void scheduleNextBatch();
 	void completeArchive();
+	void startExport();
+	void downloadMedia(not_null<HistoryItem*> item);
 
 	// Name extraction
 	QString extractDeletedAccountName(qint64 peerId);
@@ -185,6 +205,7 @@ private:
 	QString transliterateToCyrillic(const QString &latin);
 
 	// Forward mode helpers
+	void forwardCollectedBatch();
 	void forwardNextItem();
 	void doForwardItem();
 	void sendTextToGroup(qint64 groupPeerId, const QString &text, Fn<void()> done);
@@ -192,11 +213,15 @@ private:
 	void sendChatSeparator(const DeletedAccountChat &chat, Fn<void()> done);
 	void startNextDeletedChat();
 
+	// Queue management
+	void processNextInQueue();
+
 	// State persistence
 	void saveState();
 	void loadState();
 	QString stateFilePath() const;
 
+	ChatArchiver *_archiver = nullptr;
 	Data::Session *_session = nullptr;
 	Main::Session *_mainSession = nullptr;
 
@@ -211,6 +236,16 @@ private:
 	qint64 _currentOffsetId = 0;
 	int _consecutiveBatches = 0;
 	int _retryCount = 0;
+
+	// Queue of chats to archive
+	struct QueuedChat {
+		qint64 chatId;
+		GradualArchiveConfig config;
+	};
+	QVector<QueuedChat> _queue;
+
+	// In-memory message storage (when no database archiver)
+	QJsonArray _collectedMessages;
 
 	QRandomGenerator _rng;
 
