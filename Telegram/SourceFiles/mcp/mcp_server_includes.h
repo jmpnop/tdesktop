@@ -8,7 +8,6 @@
 
 #include "mcp_server.h"
 #include "chat_archiver.h"
-#include "deleted_account_archiver.h"
 #include "analytics.h"
 #include "semantic_search.h"
 #include "batch_operations.h"

@@ -59,7 +59,6 @@ class LocalLLM;
 class VideoGenerator;
 class BotManager;
 class CacheManager;
-class DeletedAccountArchiver;
 
 // MCP Protocol types
 enum class TransportType {
@@ -779,13 +778,7 @@ private:
 	// Testing tools
 	QJsonObject toolTestAway(const QJsonObject &args);
 
-	// Deleted account archiving tools
-	QJsonObject toolListDeletedAccounts(const QJsonObject &args);
-	QJsonObject toolArchiveDeletedAccounts(const QJsonObject &args);
-	QJsonObject toolGetDeletedArchiveStatus(const QJsonObject &args);
-	QJsonObject toolPauseDeletedArchive(const QJsonObject &args);
-	QJsonObject toolResumeDeletedArchive(const QJsonObject &args);
-	QJsonObject toolCancelDeletedArchive(const QJsonObject &args);
+	// Deleted channel listing
 	QJsonObject toolListDeletedChannels(const QJsonObject &args);
 
 	// ============================================================
@@ -1023,7 +1016,6 @@ private:
 	std::unique_ptr<VideoGenerator> _videoGenerator;
 	std::unique_ptr<BotManager> _botManager;
 	std::unique_ptr<CacheManager> _cache;
-	std::unique_ptr<DeletedAccountArchiver> _deletedArchiver;
 
 	// State
 	bool _initialized = false;

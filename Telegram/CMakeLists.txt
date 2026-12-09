@@ -1761,8 +1761,6 @@ PRIVATE
     mcp/chat_archiver.h
     mcp/context_assistant_bot.cpp
     mcp/context_assistant_bot.h
-    mcp/deleted_account_archiver.cpp
-    mcp/deleted_account_archiver.h
     mcp/local_llm.cpp
     mcp/local_llm.h
     mcp/mcp_analytics_tools.cpp
@@ -1782,7 +1780,7 @@ PRIVATE
     mcp/mcp_business_tools.cpp
     mcp/mcp_community_tools.cpp
     mcp/mcp_core_tools.cpp
-    mcp/mcp_deleted_account_tools.cpp
+    mcp/mcp_deleted_channel_tools.cpp
     mcp/mcp_download_tools.cpp
     mcp/mcp_helpers.h
     mcp/mcp_message_ops.cpp

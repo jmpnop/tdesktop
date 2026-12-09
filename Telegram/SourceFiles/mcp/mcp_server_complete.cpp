@@ -363,7 +363,6 @@ void Server::stop() {
 
 	// Reset all session-dependent components BEFORE closing the DB,
 	// since their destructors may access _db.
-	_deletedArchiver.reset();
 	_videoGenerator.reset();
 	_textToSpeech.reset();
 	_localLLM.reset();
@@ -424,7 +423,6 @@ void Server::clearSession() {
 
 	// Tear down session-dependent components
 	_botManager.reset();
-	_deletedArchiver.reset();
 	_videoGenerator.reset();
 	_textToSpeech.reset();
 	_localLLM.reset();
@@ -550,12 +548,6 @@ void Server::initializeSessionComponents() {
 	_scheduler.reset(new MessageScheduler(this));
 	_scheduler->start(_session);
 	fprintf(stderr, "[MCP] MessageScheduler initialized\n");
-	fflush(stderr);
-
-	_deletedArchiver = std::make_unique<DeletedAccountArchiver>(this);
-	_deletedArchiver->setMainSession(_session);
-	_deletedArchiver->setDataSession(&_session->data());
-	fprintf(stderr, "[MCP] DeletedAccountArchiver initialized\n");
 	fflush(stderr);
 
 	// LocalLLM - the oMLX client; it stays unconfigured until configure_chatbot stores a URL.
@@ -1150,13 +1142,7 @@ void Server::initializeToolHandlers() {
 	_toolHandlers["search_archive"] = [this](const QJsonObject &args) { return toolSearchArchive(args); };
 	_toolHandlers["purge_archive"] = [this](const QJsonObject &args) { return toolPurgeArchive(args); };
 
-	// Deleted account archiving tools
-	_toolHandlers["list_deleted_accounts"] = [this](const QJsonObject &args) { return toolListDeletedAccounts(args); };
-	_toolHandlers["archive_deleted_accounts"] = [this](const QJsonObject &args) { return toolArchiveDeletedAccounts(args); };
-	_toolHandlers["get_deleted_archive_status"] = [this](const QJsonObject &args) { return toolGetDeletedArchiveStatus(args); };
-	_toolHandlers["pause_deleted_archive"] = [this](const QJsonObject &args) { return toolPauseDeletedArchive(args); };
-	_toolHandlers["resume_deleted_archive"] = [this](const QJsonObject &args) { return toolResumeDeletedArchive(args); };
-	_toolHandlers["cancel_deleted_archive"] = [this](const QJsonObject &args) { return toolCancelDeletedArchive(args); };
+	// Deleted channel listing
 	_toolHandlers["list_deleted_channels"] = [this](const QJsonObject &args) { return toolListDeletedChannels(args); };
 
 	// ANALYTICS TOOLS

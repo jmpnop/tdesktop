@@ -79,10 +79,10 @@ def advertised(registry: str) -> dict[str, dict]:
     """Tools from tools/list, in both shapes the registry uses.
 
     Most are `Tool{"name", "desc", QJsonObject{...}}` literals; the
-    deleted-account tools are built imperatively as `Tool tool; tool.name = ...`
+    deleted-channel tool is built imperatively as `Tool tool; tool.name = ...`
     with properties assigned one at a time. A parser that only knows the first
     shape silently reports the second as unregistered -- which is exactly the
-    wrong answer, since they are advertised at runtime.
+    wrong answer, since it is advertised at runtime.
     """
     found: dict[str, dict] = {}
 
