@@ -259,19 +259,25 @@ namespace {
 		result["in_news"] = channel->inNews();
 	} else if (const auto chat = peer->asChat()) {
 		result["members"] = chat->count;
+		result["is_creator"] = chat->amCreator();
 	}
 	result["spam_marked"] = peer->isSpamMarked();
 	auto loaded = 0;
+	auto items = 0;
 	if (const auto history = peer->owner().historyLoaded(peer)) {
 		for (const auto &block : history->blocks) {
 			for (const auto &view : block->messages) {
+				++items;
 				if (view->data()->isRegular()) {
 					++loaded;
 				}
 			}
 		}
 	}
+	// Server messages only; loaded_items counts every element the history
+	// shows, pending sends and client-side items included.
 	result["loaded_messages"] = loaded;
+	result["loaded_items"] = items;
 	return result;
 }
 
@@ -352,32 +358,78 @@ QJsonObject HostApi::modelHistory(const QJsonObject &params) const {
 	const auto history = session->data().historyLoaded(peer);
 	const auto limit = std::clamp(params["limit"].toInt(50), 1, kMaxMessages);
 	const auto offsetId = params["offset_id"].toInteger();
-	auto messages = QJsonArray();
-	auto last = MsgId();
+	const auto includeLocal = params["include_local"].toBool();
+	const auto pending = [](not_null<HistoryItem*> item) {
+		return item->isSending() || item->hasFailed();
+	};
+	const auto included = [&](not_null<HistoryItem*> item) {
+		return includeLocal || item->isRegular() || pending(item);
+	};
+
+	// Newest first, as the history shows them.
+	auto items = std::vector<not_null<HistoryItem*>>();
 	if (history) {
 		for (auto b = history->blocks.rbegin(); b != history->blocks.rend(); ++b) {
 			const auto &views = (*b)->messages;
 			for (auto v = views.rbegin(); v != views.rend(); ++v) {
-				const auto item = (*v)->data();
-				const auto pending = item->isSending() || item->hasFailed();
-				if ((!item->isRegular() && !pending)
-					|| (offsetId && item->id.bare >= offsetId)) {
-					continue;
-				} else if (messages.size() == limit) {
-					break;
+				if (const auto item = (*v)->data(); included(item)) {
+					items.push_back(item);
 				}
-				messages.append(MessageJson(item));
-				last = item->id;
-			}
-			if (messages.size() == limit) {
-				break;
 			}
 		}
 	}
+
+	// Pending and client-side items have negative client ids, so the
+	// cursor is positional: the page starts right after the item whose id
+	// is offset_id. next_offset_id is always a server message, so a cursor
+	// survives a pending item being sent; if its message is gone, the page
+	// starts at the first server message older than it.
+	auto from = items.begin();
+	if (offsetId) {
+		const auto exact = ranges::find(items, offsetId, [](const auto &item) {
+			return item->id.bare;
+		});
+		from = (exact != items.end())
+			? (exact + 1)
+			: ranges::find_if(items, [&](const auto &item) {
+				return item->isRegular() && item->id.bare < offsetId;
+			});
+	}
+	auto till = from;
+	while (till != items.end() && (till - from) < limit) {
+		++till;
+	}
+	// End the page on a server message: drop trailing pending and local
+	// items to the next page, or take more if the page has none.
+	const auto regular = [](not_null<HistoryItem*> item) {
+		return item->isRegular();
+	};
+	if (till != items.end()) {
+		if (std::any_of(from, till, regular)) {
+			while (!(*(till - 1))->isRegular()) {
+				--till;
+			}
+		} else {
+			while (till != items.end() && !(*till)->isRegular()) {
+				++till;
+			}
+			if (till != items.end()) {
+				++till;
+			}
+		}
+	}
+	auto messages = QJsonArray();
+	for (auto i = from; i != till; ++i) {
+		auto json = MessageJson(*i);
+		if (!(*i)->isRegular() && !pending(*i)) {
+			json["local"] = true;
+		}
+		messages.append(json);
+	}
 	return Result(QJsonObject{
 		{ "messages", messages },
-		{ "next_offset_id", (messages.size() == limit)
-			? QJsonValue(double(last.bare))
+		{ "next_offset_id", (till != items.end())
+			? QJsonValue(double((*(till - 1))->id.bare))
 			: QJsonValue(QJsonValue::Null) },
 	});
 }
@@ -393,6 +445,15 @@ void HostApi::modelPeer(
 	const auto id = PeerIdFromJson(params["peer"]);
 	if (!id) {
 		reply(InvalidParams(u"peer: a user, chat or channel peer id"_q));
+		return;
+	}
+	if (!params["wait"].toBool(true)) {
+		// Only what the session already holds: no dialogs loading.
+		if (const auto peer = session->data().peerLoaded(id)) {
+			reply(Result(PeerJson(peer)));
+		} else {
+			reply(InvalidParams(u"peer: this account has no such chat"_q));
+		}
 		return;
 	}
 	const auto ready = [=] {
