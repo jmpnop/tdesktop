@@ -1,3 +1,7 @@
+7.5.1n (09.12.26)
+
+- host.events reports edit for every history item the client sees change, service messages (a pin's notice) and local items included. Message JSON marks "service": true and "local": true.
+
 7.5.1m (09.12.26)
 
 - host.model.peer gives is_creator for basic groups, loaded_items (every loaded history element, pending and local included) and answers at once with wait:false. host.model.history returns client-side items with include_local:true, marked local, and pages positionally so pending and local ids never skip server messages.
