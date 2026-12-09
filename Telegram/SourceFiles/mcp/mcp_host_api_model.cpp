@@ -203,8 +203,13 @@ QJsonObject Host::MessageJson(not_null<HistoryItem*> item) {
 		result["from_name"] = from->name();
 		result["from_username"] = from->username();
 	}
+	if (item->isService()) {
+		result["service"] = true;
+	}
 	if (item->isSending() || item->hasFailed()) {
 		result["pending"] = true;
+	} else if (!item->isRegular()) {
+		result["local"] = true;
 	}
 	return result;
 }
@@ -420,11 +425,7 @@ QJsonObject HostApi::modelHistory(const QJsonObject &params) const {
 	}
 	auto messages = QJsonArray();
 	for (auto i = from; i != till; ++i) {
-		auto json = MessageJson(*i);
-		if (!(*i)->isRegular() && !pending(*i)) {
-			json["local"] = true;
-		}
-		messages.append(json);
+		messages.append(MessageJson(*i));
 	}
 	return Result(QJsonObject{
 		{ "messages", messages },

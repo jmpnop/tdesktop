@@ -143,10 +143,14 @@ void HostApi::bindSessionEvents(Main::Session *session) {
 		MessageFlag::NewAdded | MessageFlag::Edited
 	) | rpl::on_next([=](const Data::MessageUpdate &update) {
 		const auto item = update.item;
-		if (!item->isRegular()) {
+		const auto added = (update.flags & MessageFlag::NewAdded);
+		// newMessage is for server messages only. An edit is reported for
+		// every history item the client sees change, as the client's own
+		// edit retention records it: service, pending and local items too,
+		// marked in the message JSON.
+		if (added ? !item->isRegular() : OutsideHistory(item)) {
 			return;
 		}
-		const auto added = (update.flags & MessageFlag::NewAdded);
 		auto event = QJsonObject{
 			{ "kind", added ? u"newMessage"_q : u"edit"_q },
 			{ "message", MessageJson(item) },
