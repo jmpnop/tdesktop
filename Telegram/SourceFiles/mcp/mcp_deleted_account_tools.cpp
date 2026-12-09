@@ -9,18 +9,15 @@
 namespace MCP {
 
 QJsonObject Server::toolListDeletedAccounts(const QJsonObject &args) {
-	if (!_gradualArchiver) {
-		_gradualArchiver = std::make_unique<GradualArchiver>(this);
+	if (!_deletedArchiver) {
+		_deletedArchiver = std::make_unique<DeletedAccountArchiver>(this);
 		if (_session) {
-			_gradualArchiver->setMainSession(_session);
-			_gradualArchiver->setDataSession(&_session->data());
-		}
-		if (_archiver) {
-			_gradualArchiver->setArchiver(_archiver.get());
+			_deletedArchiver->setMainSession(_session);
+			_deletedArchiver->setDataSession(&_session->data());
 		}
 	}
 
-	auto deleted = _gradualArchiver->scanDeletedAccounts();
+	auto deleted = _deletedArchiver->scanDeletedAccounts();
 
 	QJsonArray chatsArray;
 	for (const auto &chat : deleted) {
@@ -88,19 +85,15 @@ QJsonObject Server::toolListDeletedAccounts(const QJsonObject &args) {
 }
 
 QJsonObject Server::toolArchiveDeletedAccounts(const QJsonObject &args) {
-	if (!_gradualArchiver) {
-		_gradualArchiver = std::make_unique<GradualArchiver>(this);
+	if (!_deletedArchiver) {
+		_deletedArchiver = std::make_unique<DeletedAccountArchiver>(this);
 		if (_session) {
-			_gradualArchiver->setMainSession(_session);
-			_gradualArchiver->setDataSession(&_session->data());
-		}
-		if (_archiver) {
-			_gradualArchiver->setArchiver(_archiver.get());
+			_deletedArchiver->setMainSession(_session);
+			_deletedArchiver->setDataSession(&_session->data());
 		}
 	}
 
-	GradualArchiveConfig config;
-	config.forwardMode = true;
+	DeletedArchiveConfig config;
 	config.respectActiveHours = false; // Don't pause for active hours in archive mode
 
 	if (args.contains("group_title")) {
@@ -142,7 +135,7 @@ QJsonObject Server::toolArchiveDeletedAccounts(const QJsonObject &args) {
 		}
 	}
 
-	bool started = _gradualArchiver->startDeletedAccountArchive(config);
+	bool started = _deletedArchiver->startDeletedAccountArchive(config);
 
 	QJsonObject result;
 	result["success"] = started;
@@ -157,7 +150,7 @@ QJsonObject Server::toolArchiveDeletedAccounts(const QJsonObject &args) {
 QJsonObject Server::toolGetDeletedArchiveStatus(const QJsonObject &args) {
 	Q_UNUSED(args);
 
-	if (!_gradualArchiver) {
+	if (!_deletedArchiver) {
 		QJsonObject result;
 		result["success"] = true;
 		result["state"] = "idle";
@@ -165,32 +158,32 @@ QJsonObject Server::toolGetDeletedArchiveStatus(const QJsonObject &args) {
 		return result;
 	}
 
-	return _gradualArchiver->statusJson();
+	return _deletedArchiver->statusJson();
 }
 
 QJsonObject Server::toolPauseDeletedArchive(const QJsonObject &args) {
 	Q_UNUSED(args);
 
-	if (!_gradualArchiver) {
+	if (!_deletedArchiver) {
 		QJsonObject result;
 		result["success"] = false;
 		result["error"] = "No archive in progress";
 		return result;
 	}
 
-	_gradualArchiver->pause();
+	_deletedArchiver->pause();
 
 	QJsonObject result;
 	result["success"] = true;
 	result["message"] = "Deleted account archive paused";
-	result["status"] = _gradualArchiver->statusJson();
+	result["status"] = _deletedArchiver->statusJson();
 	return result;
 }
 
 QJsonObject Server::toolResumeDeletedArchive(const QJsonObject &args) {
 	Q_UNUSED(args);
 
-	if (!_gradualArchiver) {
+	if (!_deletedArchiver) {
 		QJsonObject result;
 		result["success"] = false;
 		result["error"] = "No archive to resume";
@@ -198,30 +191,30 @@ QJsonObject Server::toolResumeDeletedArchive(const QJsonObject &args) {
 	}
 
 	// Disable active hours restriction so resume always works
-	auto config = _gradualArchiver->config();
+	auto config = _deletedArchiver->config();
 	config.respectActiveHours = false;
-	_gradualArchiver->setConfig(config);
+	_deletedArchiver->setConfig(config);
 
-	_gradualArchiver->resume();
+	_deletedArchiver->resume();
 
 	QJsonObject result;
 	result["success"] = true;
 	result["message"] = "Deleted account archive resumed";
-	result["status"] = _gradualArchiver->statusJson();
+	result["status"] = _deletedArchiver->statusJson();
 	return result;
 }
 
 QJsonObject Server::toolCancelDeletedArchive(const QJsonObject &args) {
 	Q_UNUSED(args);
 
-	if (!_gradualArchiver) {
+	if (!_deletedArchiver) {
 		QJsonObject result;
 		result["success"] = false;
 		result["error"] = "No archive to cancel";
 		return result;
 	}
 
-	_gradualArchiver->cancel();
+	_deletedArchiver->cancel();
 
 	QJsonObject result;
 	result["success"] = true;

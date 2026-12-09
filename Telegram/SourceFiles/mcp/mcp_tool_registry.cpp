@@ -1349,42 +1349,6 @@ void Server::registerTools() {
 			}
 		},
 		Tool{
-			"export_chat",
-			"Export chat via gradual export (mimics user behavior). Opens export UI panel. Auto-detects resume point from previous export.",
-			QJsonObject{
-				{"type", "object"},
-				{"properties", QJsonObject{
-					{"chat_id", QJsonObject{
-						{"type", "integer"},
-						{"description", "Chat ID"}
-					}},
-					{"format", QJsonObject{
-						{"type", "string"},
-						{"enum", QJsonArray{"html", "json"}},
-						{"description", "Export format (default: html)"}
-					}},
-					{"output_path", QJsonObject{
-						{"type", "string"},
-						{"description", "Output directory path (optional)"}
-					}},
-					{"resume_from_message_id", QJsonObject{
-						{"type", "integer"},
-						{"description", "Resume from this message ID. If omitted, auto-detects from previous export."}
-					}},
-					{"messages_written", QJsonObject{{"type", "integer"}, {"description", "Resume hint: how many messages a previous run already wrote, so the export continues from there instead of starting over."}}},
-				}},
-				{"required", QJsonArray{"chat_id"}},
-			}
-		},
-		Tool{
-			"get_export_status",
-			"Get the status of an ongoing or completed chat export",
-			QJsonObject{
-				{"type", "object"},
-				{"properties", QJsonObject{}},
-			}
-		},
-		Tool{
 			"list_archived_chats",
 			"List all chats that have been archived",
 			QJsonObject{
@@ -4282,77 +4246,6 @@ void Server::registerTools() {
 				{"required", QJsonArray{"format"}}
 			}
 		},
-
-		// ===== GRADUAL EXPORT TOOLS (9) =====
-		Tool{
-			"start_gradual_export",
-			"Start gradual/covert export of a chat with natural timing patterns to avoid detection",
-			QJsonObject{
-				{"type", "object"},
-				{"properties", QJsonObject{
-					{"chat_id", QJsonObject{{"type", "integer"}, {"description", "Chat ID to export"}}},
-					{"min_delay_ms", QJsonObject{{"type", "integer"}, {"description", "Min delay between batches (ms)"}, {"default", 3000}}},
-					{"max_delay_ms", QJsonObject{{"type", "integer"}, {"description", "Max delay between batches (ms)"}, {"default", 15000}}},
-					{"min_batch_size", QJsonObject{{"type", "integer"}, {"description", "Min messages per batch"}, {"default", 10}}},
-					{"max_batch_size", QJsonObject{{"type", "integer"}, {"description", "Max messages per batch"}, {"default", 50}}},
-					{"export_format", QJsonObject{{"type", "string"}, {"description", "html, markdown, or both"}, {"default", "html"}}},
-					{"export_path", QJsonObject{{"type", "string"}, {"description", "Output directory path"}}}
-				}},
-				{"required", QJsonArray{"chat_id"}}
-			}
-		},
-		Tool{
-			"get_gradual_export_status",
-			"Get status of current gradual export operation",
-			QJsonObject{{"type", "object"}, {"properties", QJsonObject{}}}
-		},
-		Tool{
-			"pause_gradual_export",
-			"Pause the current gradual export",
-			QJsonObject{{"type", "object"}, {"properties", QJsonObject{}}}
-		},
-		Tool{
-			"resume_gradual_export",
-			"Resume a paused gradual export",
-			QJsonObject{{"type", "object"}, {"properties", QJsonObject{}}}
-		},
-		Tool{
-			"cancel_gradual_export",
-			"Cancel the current gradual export",
-			QJsonObject{{"type", "object"}, {"properties", QJsonObject{}}}
-		},
-		Tool{
-			"get_gradual_export_config",
-			"Get current gradual export configuration",
-			QJsonObject{{"type", "object"}, {"properties", QJsonObject{}}}
-		},
-		Tool{
-			"set_gradual_export_config",
-			"Set gradual export configuration parameters",
-			QJsonObject{
-				{"type", "object"},
-				{"properties", QJsonObject{
-				}}
-			}
-		},
-		Tool{
-			"queue_gradual_export",
-			"Add a chat to the gradual export queue",
-			QJsonObject{
-				{"type", "object"},
-				{"properties", QJsonObject{
-					{"chat_id", QJsonObject{{"type", "integer"}, {"description", "Chat ID to queue"}}},
-				}},
-				{"required", QJsonArray{"chat_id"}}
-			}
-		},
-		Tool{
-			"get_gradual_export_queue",
-			"Get list of chats in the gradual export queue",
-			QJsonObject{{"type", "object"}, {"properties", QJsonObject{}}}
-		},
-
-
 	};
 
 	// ============================================================
@@ -4366,7 +4259,7 @@ void Server::registerTools() {
 
 		// No parameters. An `include_archive_folder` toggle used to be
 		// advertised here, but toolListDeletedAccounts never reads its
-		// arguments and GradualArchiver::scanDeletedAccounts() takes none --
+		// arguments and DeletedAccountArchiver::scanDeletedAccounts() takes none --
 		// the scan scope is fixed, so the toggle could not have had any
 		// effect whichever way it was set.
 		QJsonObject properties;
@@ -5168,12 +5061,6 @@ void Server::registerTools() {
 
 		Tool{"get_craft_options", "Get available crafting options and recipes for star gifts", QJsonObject{{"type", "object"}, {"properties", QJsonObject{}}}},
 
-		Tool{"export_topic", "Export messages from a forum topic to JSON or text format", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
-			{"chat_id", QJsonObject{{"type", "integer"}, {"description", "Forum supergroup chat ID"}}},
-			{"topic_id", QJsonObject{{"type", "integer"}, {"description", "Forum topic ID (message ID of the topic creation message)"}}},
-			{"limit", QJsonObject{{"type", "integer"}, {"description", "Maximum number of messages to export"}, {"default", 100}}},
-			{"format", QJsonObject{{"type", "string"}, {"description", "Export format: 'json' or 'text'"}, {"default", "json"}, {"enum", QJsonArray{"json", "text"}}}}
-		}}, {"required", QJsonArray{"chat_id", "topic_id"}}}},
 	};
 	for (const auto &t : moreTools) {
 		_tools.append(t);

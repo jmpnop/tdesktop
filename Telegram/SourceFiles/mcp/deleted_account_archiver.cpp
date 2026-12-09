@@ -1,19 +1,12 @@
 // This file is part of Telegram Desktop MCP Server.
 // Licensed under GPLv3 with OpenSSL exception.
 
-#include "mcp/gradual_archiver.h"
-#include "mcp/chat_archiver.h"
-#include "mcp/export_html.h"
-#include "mcp/export_markdown.h"
+#include "mcp/deleted_account_archiver.h"
 #include "data/data_session.h"
-#include "data/data_file_origin.h"
 #include "data/data_peer.h"
 #include "data/data_peer_id.h"
 #include "data/data_document.h"
 #include "data/data_photo.h"
-#include "data/data_photo_media.h"
-#include "data/data_document_media.h"
-#include "data/data_histories.h"
 #include "data/data_user.h"
 #include "data/data_chat.h"
 #include "data/data_channel.h"
@@ -26,49 +19,46 @@
 #include "apiwrap.h"
 #include "api/api_common.h"
 #include "api/api_sending.h"
-#include "storage/file_download.h"
-#include "storage/storage_account.h"
 
 #include <QtCore/QFile>
-#include <QtCore/QDir>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QRegularExpression>
 
 namespace MCP {
 
-GradualArchiver::GradualArchiver(QObject *parent)
+DeletedAccountArchiver::DeletedAccountArchiver(QObject *parent)
 	: QObject(parent)
 	, _rng(QRandomGenerator::securelySeeded()) {
 
 	_batchTimer = new QTimer(this);
 	_batchTimer->setSingleShot(true);
-	connect(_batchTimer, &QTimer::timeout, this, &GradualArchiver::processNextBatch);
+	connect(_batchTimer, &QTimer::timeout, this, &DeletedAccountArchiver::processNextBatch);
 
 	_activeHoursTimer = new QTimer(this);
 	_activeHoursTimer->setInterval(60000); // Check every minute
-	connect(_activeHoursTimer, &QTimer::timeout, this, &GradualArchiver::checkActiveHours);
+	connect(_activeHoursTimer, &QTimer::timeout, this, &DeletedAccountArchiver::checkActiveHours);
 
 	_hourlyResetTimer = new QTimer(this);
 	_hourlyResetTimer->setInterval(3600000); // 1 hour
-	connect(_hourlyResetTimer, &QTimer::timeout, this, &GradualArchiver::resetHourlyCounter);
+	connect(_hourlyResetTimer, &QTimer::timeout, this, &DeletedAccountArchiver::resetHourlyCounter);
 
 	_dailyResetTimer = new QTimer(this);
 	_dailyResetTimer->setInterval(86400000); // 24 hours
-	connect(_dailyResetTimer, &QTimer::timeout, this, &GradualArchiver::resetDailyCounter);
+	connect(_dailyResetTimer, &QTimer::timeout, this, &DeletedAccountArchiver::resetDailyCounter);
 
 	loadState();
 }
 
-GradualArchiver::~GradualArchiver() {
+DeletedAccountArchiver::~DeletedAccountArchiver() {
 	saveState();
 }
 
-bool GradualArchiver::startGradualArchive(
+bool DeletedAccountArchiver::startChatForward(
 		qint64 chatId,
-		const GradualArchiveConfig &config) {
+		const DeletedArchiveConfig &config) {
 
-	if (_status.state == GradualArchiveStatus::State::Running) {
+	if (_status.state == DeletedArchiveStatus::State::Running) {
 		Q_EMIT error("Archive already in progress. Use queue or cancel first.");
 		return false;
 	}
@@ -79,24 +69,18 @@ bool GradualArchiver::startGradualArchive(
 	}
 
 	_config = config;
-	// Preserve forward-mode status fields across reset
 	const auto savedForwardTarget = _status.forwardTargetGroupId;
 	const auto savedTotalDeleted = _status.totalDeletedChats;
 	const auto savedProcessedDeleted = _status.processedDeletedChats;
 	const auto savedDeletedChatName = _status.currentDeletedChatName;
-	_status = GradualArchiveStatus{};
+	_status = DeletedArchiveStatus{};
 	_status.chatId = chatId;
-	_status.state = GradualArchiveStatus::State::Running;
+	_status.state = DeletedArchiveStatus::State::Running;
 	_status.startTime = QDateTime::currentDateTime();
-	if (_config.forwardMode) {
-		_status.forwardTargetGroupId = savedForwardTarget;
-		_status.totalDeletedChats = savedTotalDeleted;
-		_status.processedDeletedChats = savedProcessedDeleted;
-		_status.currentDeletedChatName = savedDeletedChatName;
-	}
-
-	// Clear in-memory message storage
-	_collectedMessages = QJsonArray{};
+	_status.forwardTargetGroupId = savedForwardTarget;
+	_status.totalDeletedChats = savedTotalDeleted;
+	_status.processedDeletedChats = savedProcessedDeleted;
+	_status.currentDeletedChatName = savedDeletedChatName;
 
 	// Get chat info
 	PeerId peerId(chatId);
@@ -105,7 +89,7 @@ bool GradualArchiver::startGradualArchive(
 		_status.chatTitle = peer->name();
 	}
 
-	Q_EMIT operationLog(QString("Starting export of \"%1\"").arg(_status.chatTitle));
+	Q_EMIT operationLog(QString("Starting archive of \"%1\"").arg(_status.chatTitle));
 
 	// Get estimated total (from history if available)
 	auto history = _session->history(peerId);
@@ -131,7 +115,7 @@ bool GradualArchiver::startGradualArchive(
 	if (_config.respectActiveHours) {
 		_activeHoursTimer->start();
 		if (!isWithinActiveHours()) {
-			_status.state = GradualArchiveStatus::State::WaitingForActiveHours;
+			_status.state = DeletedArchiveStatus::State::WaitingForActiveHours;
 			Q_EMIT stateChanged(_status.state);
 			return true;
 		}
@@ -148,80 +132,50 @@ bool GradualArchiver::startGradualArchive(
 	return true;
 }
 
-void GradualArchiver::pause() {
-	if (_status.state != GradualArchiveStatus::State::Running) {
+void DeletedAccountArchiver::pause() {
+	if (_status.state != DeletedArchiveStatus::State::Running) {
 		return;
 	}
 
 	_batchTimer->stop();
-	_status.state = GradualArchiveStatus::State::Paused;
+	_status.state = DeletedArchiveStatus::State::Paused;
 	Q_EMIT stateChanged(_status.state);
 	saveState();
 }
 
-void GradualArchiver::resume() {
-	if (_status.state != GradualArchiveStatus::State::Paused &&
-		_status.state != GradualArchiveStatus::State::WaitingForActiveHours) {
+void DeletedAccountArchiver::resume() {
+	if (_status.state != DeletedArchiveStatus::State::Paused &&
+		_status.state != DeletedArchiveStatus::State::WaitingForActiveHours) {
 		return;
 	}
 
 	if (_config.respectActiveHours && !isWithinActiveHours()) {
-		_status.state = GradualArchiveStatus::State::WaitingForActiveHours;
+		_status.state = DeletedArchiveStatus::State::WaitingForActiveHours;
 		Q_EMIT stateChanged(_status.state);
 		return;
 	}
 
-	_status.state = GradualArchiveStatus::State::Running;
+	_status.state = DeletedArchiveStatus::State::Running;
 	scheduleNextBatch();
 	Q_EMIT stateChanged(_status.state);
 	saveState();
 }
 
-void GradualArchiver::cancel() {
+void DeletedAccountArchiver::cancel() {
 	_batchTimer->stop();
 	_activeHoursTimer->stop();
 	_hourlyResetTimer->stop();
 	_dailyResetTimer->stop();
 
-	_status.state = GradualArchiveStatus::State::Idle;
+	_status.state = DeletedArchiveStatus::State::Idle;
 	Q_EMIT stateChanged(_status.state);
 
 	// Clear saved state
 	QFile::remove(stateFilePath());
 }
 
-bool GradualArchiver::queueChat(qint64 chatId, const GradualArchiveConfig &config) {
-	QueuedChat queued;
-	queued.chatId = chatId;
-	queued.config = config;
-	_queue.append(queued);
-	saveState();
-
-	// Start if not already running
-	if (_status.state == GradualArchiveStatus::State::Idle) {
-		processNextInQueue();
-	}
-
-	return true;
-}
-
-void GradualArchiver::clearQueue() {
-	_queue.clear();
-	saveState();
-}
-
-QJsonArray GradualArchiver::getQueue() const {
-	QJsonArray arr;
-	for (const auto &q : _queue) {
-		QJsonObject obj;
-		obj["chat_id"] = q.chatId;
-		arr.append(obj);
-	}
-	return arr;
-}
-
-void GradualArchiver::processNextBatch() {
-	if (_status.state != GradualArchiveStatus::State::Running) {
+void DeletedAccountArchiver::processNextBatch() {
+	if (_status.state != DeletedArchiveStatus::State::Running) {
 		return;
 	}
 
@@ -236,7 +190,7 @@ void GradualArchiver::processNextBatch() {
 
 	if (_status.messagesArchivedToday >= _config.maxMessagesPerDay) {
 		// Wait until next day
-		_status.state = GradualArchiveStatus::State::Paused;
+		_status.state = DeletedArchiveStatus::State::Paused;
 		Q_EMIT stateChanged(_status.state);
 		Q_EMIT error("Daily limit reached. Will resume tomorrow.");
 		return;
@@ -244,7 +198,7 @@ void GradualArchiver::processNextBatch() {
 
 	// Check active hours
 	if (_config.respectActiveHours && !isWithinActiveHours()) {
-		_status.state = GradualArchiveStatus::State::WaitingForActiveHours;
+		_status.state = DeletedArchiveStatus::State::WaitingForActiveHours;
 		Q_EMIT stateChanged(_status.state);
 		return;
 	}
@@ -252,154 +206,17 @@ void GradualArchiver::processNextBatch() {
 	// Calculate batch size with randomization
 	int batchSize = calculateBatchSize();
 
-	// Use server fetching if main session is available (mimics scrolling)
-	// This bypasses export restrictions by using normal message loading API
-	if (_mainSession) {
-		fetchBatchFromServer(batchSize, _currentOffsetId);
-		return; // Async - will callback when done
-	}
-
-	// Fallback: Fetch from local cache only (may be incomplete)
-	bool success = fetchBatch(batchSize, _currentOffsetId);
-
-	if (!success) {
-		_retryCount++;
-		if (_retryCount >= _config.maxRetries) {
-			_status.state = GradualArchiveStatus::State::Failed;
-			Q_EMIT stateChanged(_status.state);
-			Q_EMIT error("Max retries exceeded");
-			return;
-		}
-		// Retry with longer delay
-		int retryDelay = _config.maxDelayMs * (_retryCount + 1);
-		_batchTimer->start(retryDelay);
-		return;
-	}
-
-	_retryCount = 0;
-	_consecutiveBatches++;
-	_status.batchesCompleted++;
-	_status.lastActivityTime = QDateTime::currentDateTime();
-
-	Q_EMIT operationLog(QString("Batch %1: archived %2 messages (%3/%4 total)")
-		.arg(_status.batchesCompleted)
-		.arg(batchSize)
-		.arg(_status.archivedMessages)
-		.arg(_status.totalMessages));
-	Q_EMIT batchCompleted(batchSize, _status.archivedMessages);
-	Q_EMIT progressChanged(_status.archivedMessages, _status.totalMessages);
-	Q_EMIT sizeUpdated(_status.totalBytesProcessed, _status.totalMediaBytes);
-
-	// Check if complete
-	if (_currentOffsetId == 0 || _status.archivedMessages >= _status.totalMessages) {
-		completeArchive();
-		return;
-	}
-
-	// Schedule next batch
-	scheduleNextBatch();
-	saveState();
+	fetchBatchFromServer(batchSize, _currentOffsetId);
 }
 
-bool GradualArchiver::fetchBatch(int limit, qint64 offsetId) {
-	if (!_session || !_archiver) {
-		return false;
-	}
-
-	PeerId peerId(_status.chatId);
-	auto history = _session->history(peerId);
-	if (!history) {
-		_status.lastError = "History not available";
-		return false;
-	}
-
-	int archived = 0;
-	qint64 lastMsgId = offsetId;
-
-	// Iterate through available messages
-	for (auto blockIt = history->blocks.begin();
-		 blockIt != history->blocks.end() && archived < limit;
-		 ++blockIt) {
-		const auto &block = *blockIt;
-		if (!block) continue;
-
-		for (auto msgIt = block->messages.begin();
-			 msgIt != block->messages.end() && archived < limit;
-			 ++msgIt) {
-			const auto &element = *msgIt;
-			if (!element) continue;
-			auto item = element->data();
-			if (!item) continue;
-
-			// Skip if before offset
-			if (offsetId > 0 && item->id.bare >= offsetId) {
-				continue;
-			}
-
-			// Archive the message
-			bool msgArchived = false;
-			if (_archiver) {
-				msgArchived = _archiver->archiveMessage(item);
-			} else {
-				// Store in memory instead
-				QJsonObject msgObj;
-				msgObj["id"] = qint64(item->id.bare);
-				msgObj["date"] = qint64(item->date());
-				msgObj["text"] = item->originalText().text;
-				if (const auto from = item->from()) {
-					msgObj["from"] = from->name();
-					msgObj["from_id"] = qint64(from->id.value);
-				}
-				_collectedMessages.append(msgObj);
-				msgArchived = true;
-			}
-			if (msgArchived) {
-				archived++;
-				_status.archivedMessages++;
-				_status.messagesArchivedThisHour++;
-				_status.messagesArchivedToday++;
-				lastMsgId = item->id.bare;
-
-				// Track text content size
-				const auto textSize = item->originalText().text.toUtf8().size();
-				_status.totalBytesProcessed += textSize;
-
-				// Track media size if present
-				if (item->media()) {
-					if (const auto doc = item->media()->document()) {
-						_status.totalMediaBytes += doc->size;
-					} else if (item->media()->photo()) {
-						// Estimate photo size (~500KB typical)
-						_status.totalMediaBytes += 512 * 1024;
-					}
-				}
-
-				// Simulate reading time if configured
-				if (_config.simulateReading) {
-					int readTime = calculateReadingTime(
-						item->originalText().text.length());
-					if (readTime > 0) {
-						QThread::msleep(readTime);
-					}
-				}
-			} else {
-				_status.failedMessages++;
-			}
-		}
-	}
-
-	_currentOffsetId = lastMsgId;
-	return archived > 0;
-}
-
-void GradualArchiver::scheduleNextBatch() {
+void DeletedAccountArchiver::scheduleNextBatch() {
 	int delay = calculateNextDelay();
 	_status.currentDelayMs = delay;
 	_status.nextActionTime = QDateTime::currentDateTime().addMSecs(delay);
 	_batchTimer->start(delay);
 }
 
-int GradualArchiver::calculateNextDelay() {
+int DeletedAccountArchiver::calculateNextDelay() {
 	int baseDelay = _rng.bounded(_config.minDelayMs, _config.maxDelayMs);
 
 	// Weekend/weekday activity profiles — people browse more casually
@@ -454,7 +271,7 @@ int GradualArchiver::calculateNextDelay() {
 	return qMax(1000, baseDelay); // Minimum 1 second
 }
 
-int GradualArchiver::calculateBatchSize() {
+int DeletedAccountArchiver::calculateBatchSize() {
 	int size = _rng.bounded(_config.minBatchSize, _config.maxBatchSize + 1);
 
 	// Vary batch size to seem more natural
@@ -469,13 +286,13 @@ int GradualArchiver::calculateBatchSize() {
 	return size;
 }
 
-bool GradualArchiver::isWithinActiveHours() const {
+bool DeletedAccountArchiver::isWithinActiveHours() const {
 	int currentHour = QTime::currentTime().hour();
 	return currentHour >= _config.activeHourStart &&
 		   currentHour < _config.activeHourEnd;
 }
 
-int GradualArchiver::calculateReadingTime(int messageLength) {
+int DeletedAccountArchiver::calculateReadingTime(int messageLength) {
 	if (messageLength == 0) return 0;
 
 	// Average reading speed: ~200 words per minute
@@ -487,8 +304,8 @@ int GradualArchiver::calculateReadingTime(int messageLength) {
 	return qBound(100, readTimeMs, 5000);
 }
 
-void GradualArchiver::handleFloodWait(int seconds) {
-	_status.state = GradualArchiveStatus::State::RateLimited;
+void DeletedAccountArchiver::handleFloodWait(int seconds) {
+	_status.state = DeletedArchiveStatus::State::RateLimited;
 	_status.floodWaitSeconds = seconds;
 	Q_EMIT stateChanged(_status.state);
 	Q_EMIT rateLimited(seconds);
@@ -504,36 +321,36 @@ void GradualArchiver::handleFloodWait(int seconds) {
 	saveState();
 }
 
-void GradualArchiver::checkActiveHours() {
-	if (_status.state == GradualArchiveStatus::State::WaitingForActiveHours) {
+void DeletedAccountArchiver::checkActiveHours() {
+	if (_status.state == DeletedArchiveStatus::State::WaitingForActiveHours) {
 		if (isWithinActiveHours()) {
 			resume();
 		}
-	} else if (_status.state == GradualArchiveStatus::State::Running) {
+	} else if (_status.state == DeletedArchiveStatus::State::Running) {
 		if (!isWithinActiveHours()) {
-			_status.state = GradualArchiveStatus::State::WaitingForActiveHours;
+			_status.state = DeletedArchiveStatus::State::WaitingForActiveHours;
 			_batchTimer->stop();
 			Q_EMIT stateChanged(_status.state);
 		}
 	}
 }
 
-void GradualArchiver::resetHourlyCounter() {
+void DeletedAccountArchiver::resetHourlyCounter() {
 	_status.messagesArchivedThisHour = 0;
 }
 
-void GradualArchiver::resetDailyCounter() {
+void DeletedAccountArchiver::resetDailyCounter() {
 	_status.messagesArchivedToday = 0;
 
 	// Resume if paused due to daily limit
-	if (_status.state == GradualArchiveStatus::State::Paused) {
+	if (_status.state == DeletedArchiveStatus::State::Paused) {
 		resume();
 	}
 }
 
-void GradualArchiver::completeArchive() {
+void DeletedAccountArchiver::completeArchive() {
 	_batchTimer->stop();
-	_status.state = GradualArchiveStatus::State::Completed;
+	_status.state = DeletedArchiveStatus::State::Completed;
 
 	Q_EMIT operationLog(QString("Archive complete: %1 messages from \"%2\"")
 		.arg(_status.archivedMessages)
@@ -541,124 +358,29 @@ void GradualArchiver::completeArchive() {
 	Q_EMIT stateChanged(_status.state);
 	Q_EMIT archiveCompleted(_status.chatId, _status.archivedMessages);
 
-	if (_config.autoExportOnComplete) {
-		Q_EMIT operationLog("Starting file export...");
-		startExport();
-	}
-
-	// Process next in queue
-	processNextInQueue();
-}
-
-void GradualArchiver::startExport() {
-	if (_config.exportPath.isEmpty()) {
+	if (!_deletedChats.isEmpty()) {
+		Q_EMIT operationLog(QString("All %1 deleted account chats archived successfully")
+			.arg(_deletedChats.size()));
+		Q_EMIT archiveCompleted(0, _status.archivedMessages);
 		return;
 	}
-
-	QJsonArray messages = _archiver
-		? _archiver->getMessages(_status.chatId, -1)
-		: _collectedMessages;
-	if (messages.isEmpty()) {
-		Q_EMIT operationLog("No messages to export");
-		return;
-	}
-
-	bool exportHtml = _config.exportFormat == "html" ||
-					  _config.exportFormat == "both";
-	bool exportMd = _config.exportFormat == "markdown" ||
-					_config.exportFormat == "both";
-
-	if (exportHtml) {
-		HtmlExporter htmlExporter;
-		htmlExporter.setDataSession(_session);
-		QString htmlPath = _config.exportPath;
-		if (!htmlPath.endsWith(".html")) {
-			htmlPath += ".html";
-		}
-		HtmlExportOptions htmlOpts;
-		htmlOpts.respectContentRestrictions = false;
-		Q_EMIT operationLog(QString("Exporting to HTML: %1").arg(htmlPath));
-		if (htmlExporter.exportFromArchive(_status.chatTitle, messages, htmlPath, htmlOpts)) {
-			Q_EMIT operationLog("HTML export complete");
-			Q_EMIT exportReady(htmlPath);
-		} else {
-			Q_EMIT operationLog("HTML export failed");
-		}
-	}
-
-	if (exportMd) {
-		MarkdownExporter mdExporter;
-		mdExporter.setDataSession(_session);
-		QString mdPath = _config.exportPath;
-		if (!mdPath.endsWith(".md")) {
-			mdPath += ".md";
-		}
-		MarkdownExportOptions mdOpts;
-		Q_EMIT operationLog(QString("Exporting to Markdown: %1").arg(mdPath));
-		if (mdExporter.exportFromArchive(_status.chatTitle, messages, mdPath, mdOpts)) {
-			Q_EMIT operationLog("Markdown export complete");
-			Q_EMIT exportReady(mdPath);
-		} else {
-			Q_EMIT operationLog("Markdown export failed");
-		}
-	}
+	_status.state = DeletedArchiveStatus::State::Idle;
+	Q_EMIT stateChanged(_status.state);
 }
 
-void GradualArchiver::processNextInQueue() {
-	if (_queue.isEmpty()) {
-		if (_config.forwardMode && !_deletedChats.isEmpty()) {
-			// All deleted chats archived
-			_status.state = GradualArchiveStatus::State::Completed;
-			Q_EMIT operationLog(QString("All %1 deleted account chats archived successfully")
-				.arg(_deletedChats.size()));
-			Q_EMIT stateChanged(_status.state);
-			Q_EMIT archiveCompleted(0, _status.archivedMessages);
-			return;
-		}
-		_status.state = GradualArchiveStatus::State::Idle;
-		Q_EMIT stateChanged(_status.state);
-		return;
-	}
-
-	QueuedChat next = _queue.takeFirst();
-
-	// In forward mode, send chat separator before starting next chat
-	if (_config.forwardMode && _config.addChatSeparators) {
-		_status.processedDeletedChats++;
-		// Find the deleted chat info for the separator
-		for (const auto &dc : _deletedChats) {
-			if (dc.peerId == next.chatId) {
-				_status.currentDeletedChatName = dc.name;
-				int chatDelay = _rng.bounded(2000, _config.longPauseMs / 2);
-				Q_EMIT operationLog(QString("Waiting %1s before next chat...")
-					.arg(chatDelay / 1000));
-				QTimer::singleShot(chatDelay, this, [this, next, dc]() {
-					sendChatSeparator(dc, [this, next]() {
-						_lastDateHeaderSent = QDate();
-						startGradualArchive(next.chatId, next.config);
-					});
-				});
-				return;
-			}
-		}
-	}
-
-	startGradualArchive(next.chatId, next.config);
-}
-
-QJsonObject GradualArchiver::statusJson() const {
+QJsonObject DeletedAccountArchiver::statusJson() const {
 	QJsonObject obj;
 
 	QString stateStr;
 	switch (_status.state) {
-	case GradualArchiveStatus::State::Idle: stateStr = "idle"; break;
-	case GradualArchiveStatus::State::Running: stateStr = "running"; break;
-	case GradualArchiveStatus::State::Paused: stateStr = "paused"; break;
-	case GradualArchiveStatus::State::WaitingForActiveHours:
+	case DeletedArchiveStatus::State::Idle: stateStr = "idle"; break;
+	case DeletedArchiveStatus::State::Running: stateStr = "running"; break;
+	case DeletedArchiveStatus::State::Paused: stateStr = "paused"; break;
+	case DeletedArchiveStatus::State::WaitingForActiveHours:
 		stateStr = "waiting_for_active_hours"; break;
-	case GradualArchiveStatus::State::RateLimited: stateStr = "rate_limited"; break;
-	case GradualArchiveStatus::State::Completed: stateStr = "completed"; break;
-	case GradualArchiveStatus::State::Failed: stateStr = "failed"; break;
+	case DeletedArchiveStatus::State::RateLimited: stateStr = "rate_limited"; break;
+	case DeletedArchiveStatus::State::Completed: stateStr = "completed"; break;
+	case DeletedArchiveStatus::State::Failed: stateStr = "failed"; break;
 	}
 
 	obj["state"] = stateStr;
@@ -685,30 +407,25 @@ QJsonObject GradualArchiver::statusJson() const {
 
 	obj["current_delay_ms"] = _status.currentDelayMs;
 	obj["flood_wait_seconds"] = _status.floodWaitSeconds;
-	obj["queue_size"] = _queue.size();
 
 	if (!_status.lastError.isEmpty()) {
 		obj["last_error"] = _status.lastError;
 	}
 
-	// Deleted account archiving fields
-	if (_config.forwardMode) {
-		obj["forward_mode"] = true;
-		obj["forward_target_group_id"] = _status.forwardTargetGroupId;
-		obj["total_deleted_chats"] = _status.totalDeletedChats;
-		obj["processed_deleted_chats"] = _status.processedDeletedChats;
-		if (!_status.currentDeletedChatName.isEmpty()) {
-			obj["current_deleted_chat"] = _status.currentDeletedChatName;
-		}
-		if (!_detectedPeerName.isEmpty()) {
-			obj["detected_peer_name"] = _detectedPeerName;
-		}
+	obj["forward_target_group_id"] = _status.forwardTargetGroupId;
+	obj["total_deleted_chats"] = _status.totalDeletedChats;
+	obj["processed_deleted_chats"] = _status.processedDeletedChats;
+	if (!_status.currentDeletedChatName.isEmpty()) {
+		obj["current_deleted_chat"] = _status.currentDeletedChatName;
+	}
+	if (!_detectedPeerName.isEmpty()) {
+		obj["detected_peer_name"] = _detectedPeerName;
 	}
 
 	return obj;
 }
 
-QJsonObject GradualArchiver::configJson() const {
+QJsonObject DeletedAccountArchiver::configJson() const {
 	QJsonObject obj;
 	obj["min_delay_ms"] = _config.minDelayMs;
 	obj["max_delay_ms"] = _config.maxDelayMs;
@@ -727,12 +444,6 @@ QJsonObject GradualArchiver::configJson() const {
 	obj["max_messages_per_hour"] = _config.maxMessagesPerHour;
 	obj["stop_on_flood_wait"] = _config.stopOnFloodWait;
 	obj["max_retries"] = _config.maxRetries;
-	obj["auto_export_on_complete"] = _config.autoExportOnComplete;
-	obj["export_format"] = _config.exportFormat;
-	obj["export_path"] = _config.exportPath;
-
-	// Forward mode config
-	obj["forward_mode"] = _config.forwardMode;
 	obj["forward_target_group_id"] = _config.forwardTargetGroupId;
 	obj["add_date_headers"] = _config.addDateHeaders;
 	obj["date_header_format"] = _config.dateHeaderFormat;
@@ -742,7 +453,7 @@ QJsonObject GradualArchiver::configJson() const {
 	return obj;
 }
 
-bool GradualArchiver::loadConfigFromJson(const QJsonObject &json) {
+bool DeletedAccountArchiver::loadConfigFromJson(const QJsonObject &json) {
 	if (json.contains("min_delay_ms"))
 		_config.minDelayMs = json["min_delay_ms"].toInt();
 	if (json.contains("max_delay_ms"))
@@ -777,15 +488,6 @@ bool GradualArchiver::loadConfigFromJson(const QJsonObject &json) {
 		_config.stopOnFloodWait = json["stop_on_flood_wait"].toBool();
 	if (json.contains("max_retries"))
 		_config.maxRetries = json["max_retries"].toInt();
-	if (json.contains("auto_export_on_complete"))
-		_config.autoExportOnComplete = json["auto_export_on_complete"].toBool();
-	if (json.contains("export_format"))
-		_config.exportFormat = json["export_format"].toString();
-	if (json.contains("export_path"))
-		_config.exportPath = json["export_path"].toString();
-
-	if (json.contains("forward_mode"))
-		_config.forwardMode = json["forward_mode"].toBool();
 	if (json.contains("forward_target_group_id"))
 		_config.forwardTargetGroupId = json["forward_target_group_id"].toVariant().toLongLong();
 	if (json.contains("add_date_headers"))
@@ -800,27 +502,18 @@ bool GradualArchiver::loadConfigFromJson(const QJsonObject &json) {
 	return true;
 }
 
-QString GradualArchiver::stateFilePath() const {
+QString DeletedAccountArchiver::stateFilePath() const {
 	QString dataDir = QStandardPaths::writableLocation(
 		QStandardPaths::AppDataLocation);
-	return dataDir + "/mcp_gradual_archive_state.json";
+	return dataDir + "/mcp_deleted_archive_state.json";
 }
 
-void GradualArchiver::saveState() {
+void DeletedAccountArchiver::saveState() {
 	QJsonObject state;
 	state["status"] = statusJson();
 	state["config"] = configJson();
 	state["current_offset_id"] = _currentOffsetId;
 	state["consecutive_batches"] = _consecutiveBatches;
-
-	QJsonArray queueArr;
-	for (const auto &q : _queue) {
-		QJsonObject qObj;
-		qObj["chat_id"] = q.chatId;
-		// Could save config too if needed
-		queueArr.append(qObj);
-	}
-	state["queue"] = queueArr;
 
 	QFile file(stateFilePath());
 	if (file.open(QIODevice::WriteOnly)) {
@@ -828,7 +521,7 @@ void GradualArchiver::saveState() {
 	}
 }
 
-void GradualArchiver::loadState() {
+void DeletedAccountArchiver::loadState() {
 	QFile file(stateFilePath());
 	if (!file.open(QIODevice::ReadOnly)) {
 		return;
@@ -864,23 +557,12 @@ void GradualArchiver::loadState() {
 		QString stateStr = statusObj["state"].toString();
 		if (stateStr == "running" || stateStr == "paused") {
 			// Resume as paused
-			_status.state = GradualArchiveStatus::State::Paused;
-		}
-	}
-
-	// Restore queue
-	if (state.contains("queue")) {
-		QJsonArray queueArr = state["queue"].toArray();
-		for (const auto &item : queueArr) {
-			QueuedChat q;
-			q.chatId = item.toObject()["chat_id"].toVariant().toLongLong();
-			q.config = _config; // Use current config
-			_queue.append(q);
+			_status.state = DeletedArchiveStatus::State::Paused;
 		}
 	}
 }
 
-void GradualArchiver::fetchBatchFromServer(int limit, qint64 offsetId) {
+void DeletedAccountArchiver::fetchBatchFromServer(int limit, qint64 offsetId) {
 	if (!_mainSession || !_session) {
 		_status.lastError = "Session not available for server fetch";
 		Q_EMIT error(_status.lastError);
@@ -889,415 +571,181 @@ void GradualArchiver::fetchBatchFromServer(int limit, qint64 offsetId) {
 	}
 
 	PeerId peerId(_status.chatId);
-	auto history = _session->history(peerId);
-	if (!history) {
-		_status.lastError = "History not available";
+
+	// Use direct MTP API (messages.getHistory) to bypass
+	// requestHistory's optimization that only populates history->blocks
+	// for UI-visible chats. For non-UI chats (deleted accounts etc),
+	// requestHistory loads to data layer but blocks stay empty.
+	auto peer = _session->peer(peerId);
+	if (!peer) {
+		_status.lastError = "Peer not available";
 		Q_EMIT error(_status.lastError);
 		scheduleNextBatch();
 		return;
 	}
 
-	// Forward mode: use direct MTP API (messages.getHistory) to bypass
-	// requestHistory's optimization that only populates history->blocks
-	// for UI-visible chats. For non-UI chats (deleted accounts etc),
-	// requestHistory loads to data layer but blocks stay empty.
-	if (_config.forwardMode) {
-		auto peer = _session->peer(peerId);
-		if (!peer) {
-			_status.lastError = "Peer not available";
-			Q_EMIT error(_status.lastError);
-			scheduleNextBatch();
-			return;
-		}
+	const auto offsetIdInt = int(std::clamp(
+		offsetId,
+		qint64(0),
+		qint64(0x3FFFFFFF)));
 
-		const auto offsetIdInt = int(std::clamp(
-			offsetId,
-			qint64(0),
-			qint64(0x3FFFFFFF)));
+	Q_EMIT operationLog(QString("Fetching %1 messages from server (offset: %2)...")
+		.arg(limit)
+		.arg(offsetIdInt));
 
-		Q_EMIT operationLog(QString("Fetching %1 messages from server (offset: %2)...")
-			.arg(limit)
-			.arg(offsetIdInt));
+	_mainSession->api().request(MTPmessages_GetHistory(
+		peer->input(),
+		MTP_int(offsetIdInt),  // offset_id
+		MTP_int(0),            // offset_date
+		MTP_int(0),            // add_offset
+		MTP_int(limit),        // limit
+		MTP_int(0),            // max_id
+		MTP_int(0),            // min_id
+		MTP_long(0)            // hash
+	)).done([this, limit](const MTPmessages_Messages &result) {
+		const QVector<MTPMessage> *messagesList = nullptr;
+		bool hasMore = false;
 
-		_mainSession->api().request(MTPmessages_GetHistory(
-			peer->input(),
-			MTP_int(offsetIdInt),  // offset_id
-			MTP_int(0),            // offset_date
-			MTP_int(0),            // add_offset
-			MTP_int(limit),        // limit
-			MTP_int(0),            // max_id
-			MTP_int(0),            // min_id
-			MTP_long(0)            // hash
-		)).done([this, limit](const MTPmessages_Messages &result) {
-			const QVector<MTPMessage> *messagesList = nullptr;
-			bool hasMore = false;
+		result.match([&](const MTPDmessages_messages &data) {
+			_mainSession->data().processUsers(data.vusers());
+			_mainSession->data().processChats(data.vchats());
+			messagesList = &data.vmessages().v;
+			hasMore = false;
+		}, [&](const MTPDmessages_messagesSlice &data) {
+			_mainSession->data().processUsers(data.vusers());
+			_mainSession->data().processChats(data.vchats());
+			messagesList = &data.vmessages().v;
+			hasMore = (data.vmessages().v.size() >= limit);
+		}, [&](const MTPDmessages_channelMessages &data) {
+			_mainSession->data().processUsers(data.vusers());
+			_mainSession->data().processChats(data.vchats());
+			messagesList = &data.vmessages().v;
+			hasMore = (data.vmessages().v.size() >= limit);
+		}, [&](const MTPDmessages_messagesNotModified &) {
+			hasMore = false;
+		});
 
-			result.match([&](const MTPDmessages_messages &data) {
-				_mainSession->data().processUsers(data.vusers());
-				_mainSession->data().processChats(data.vchats());
-				messagesList = &data.vmessages().v;
-				hasMore = false;
-			}, [&](const MTPDmessages_messagesSlice &data) {
-				_mainSession->data().processUsers(data.vusers());
-				_mainSession->data().processChats(data.vchats());
-				messagesList = &data.vmessages().v;
-				hasMore = (data.vmessages().v.size() >= limit);
-			}, [&](const MTPDmessages_channelMessages &data) {
-				_mainSession->data().processUsers(data.vusers());
-				_mainSession->data().processChats(data.vchats());
-				messagesList = &data.vmessages().v;
-				hasMore = (data.vmessages().v.size() >= limit);
-			}, [&](const MTPDmessages_messagesNotModified &) {
-				hasMore = false;
-			});
-
-			if (!messagesList || messagesList->isEmpty()) {
-				Q_EMIT operationLog("No more messages from server");
-				if (!_forwardItems.isEmpty()) {
-					// All messages collected — sort oldest-first and forward
-					std::sort(_forwardItems.begin(), _forwardItems.end(),
-						[](HistoryItem *a, HistoryItem *b) {
-							return a->date() < b->date();
-						});
-					_forwardIndex = 0;
-					_detectedPeerName = detectPeerNameFromMessages(_status.chatId);
-					Q_EMIT operationLog(QString("All %1 messages collected, forwarding in chronological order")
-						.arg(_forwardItems.size()));
-					forwardNextItem();
-				} else {
-					completeArchive();
-				}
-				return;
-			}
-
-			// Process MTP messages into HistoryItem objects via addNewMessage.
-			// Accumulate across batches — don't forward yet.
-			int archived = 0;
-			qint64 oldestMsgId = INT64_MAX;
-
-			for (const auto &message : *messagesList) {
-				qint64 msgId = 0;
-				bool isService = false;
-				bool isEmpty = false;
-
-				message.match([&](const MTPDmessage &data) {
-					msgId = data.vid().v;
-				}, [&](const MTPDmessageService &data) {
-					msgId = data.vid().v;
-					isService = true;
-				}, [&](const MTPDmessageEmpty &data) {
-					msgId = data.vid().v;
-					isEmpty = true;
-				});
-
-				if (msgId < oldestMsgId) {
-					oldestMsgId = msgId;
-				}
-
-				if (isService || isEmpty) {
-					continue;
-				}
-
-				auto *item = _mainSession->data().addNewMessage(
-					message,
-					MessageFlags(),
-					NewMessageType::Existing);
-
-				if (item) {
-					_forwardItems.append(item);
-					archived++;
-					_status.archivedMessages++;
-					_status.messagesArchivedThisHour++;
-					_status.messagesArchivedToday++;
-					_status.totalBytesProcessed += item->originalText().text.toUtf8().size();
-					if (item->media()) {
-						if (const auto doc = item->media()->document()) {
-							_status.totalMediaBytes += doc->size;
-						} else if (item->media()->photo()) {
-							_status.totalMediaBytes += 512 * 1024;
-						}
-					}
-				}
-			}
-
-			_currentOffsetId = oldestMsgId;
-
-			Q_EMIT operationLog(QString("Batch: %1 fetched (%2 total collected), hasMore=%3")
-				.arg(archived)
-				.arg(_forwardItems.size())
-				.arg(hasMore));
-
-			if (archived > 0) {
-				_retryCount = 0;
-				_consecutiveBatches++;
-				_status.batchesCompleted++;
-				_status.lastActivityTime = QDateTime::currentDateTime();
-			}
-
-			if (hasMore) {
-				// More messages on server — fetch next batch
-				scheduleNextBatch();
-			} else {
-				// All done — sort oldest-first and start forwarding
+		if (!messagesList || messagesList->isEmpty()) {
+			Q_EMIT operationLog("No more messages from server");
+			if (!_forwardItems.isEmpty()) {
+				// All messages collected — sort oldest-first and forward
 				std::sort(_forwardItems.begin(), _forwardItems.end(),
 					[](HistoryItem *a, HistoryItem *b) {
 						return a->date() < b->date();
 					});
 				_forwardIndex = 0;
-
-				// Detect real name of deleted account peer
 				_detectedPeerName = detectPeerNameFromMessages(_status.chatId);
-
 				Q_EMIT operationLog(QString("All %1 messages collected, forwarding in chronological order")
 					.arg(_forwardItems.size()));
 				forwardNextItem();
-			}
-		}).fail([this](const MTP::Error &error) {
-			if (error.type().startsWith("FLOOD_WAIT_")) {
-				int waitSecs = error.type().mid(11).toInt();
-				if (waitSecs < 1) waitSecs = 5;
-				Q_EMIT operationLog(QString("FLOOD_WAIT: retrying in %1s").arg(waitSecs));
-				handleFloodWait(waitSecs);
 			} else {
-				_status.lastError = "Fetch failed: " + error.type();
-				Q_EMIT this->error(_status.lastError);
-				_retryCount++;
-				if (_retryCount >= _config.maxRetries) {
-					completeArchive();
-				} else {
-					scheduleNextBatch();
-				}
+				completeArchive();
 			}
-		}).send();
-		return;
-	}
-
-	// Non-forward mode: use requestHistory which populates history->blocks
-	// (works for chats that have been opened in the UI)
-	Q_EMIT operationLog(QString("Fetching %1 messages from server (offset: %2)...")
-		.arg(limit)
-		.arg(offsetId));
-
-	_mainSession->api().requestHistory(
-		history,
-		MsgId(offsetId),
-		Data::LoadDirection::Before);
-
-	QTimer::singleShot(1500, this, [this, limit, offsetId]() {
-		PeerId peerId(_status.chatId);
-		auto history = _session->history(peerId);
-		if (!history) {
-			_status.lastError = "History became unavailable";
-			scheduleNextBatch();
 			return;
 		}
 
+		// Process MTP messages into HistoryItem objects via addNewMessage.
+		// Accumulate across batches — don't forward yet.
 		int archived = 0;
-		qint64 oldestMsgId = offsetId > 0 ? offsetId : INT64_MAX;
+		qint64 oldestMsgId = INT64_MAX;
 
-		for (auto blockIt = history->blocks.rbegin();
-			 blockIt != history->blocks.rend() && archived < limit;
-			 ++blockIt) {
-			const auto &block = *blockIt;
-			if (!block) continue;
+		for (const auto &message : *messagesList) {
+			qint64 msgId = 0;
+			bool isService = false;
+			bool isEmpty = false;
 
-			for (auto msgIt = block->messages.rbegin();
-				 msgIt != block->messages.rend() && archived < limit;
-				 ++msgIt) {
-				const auto &element = *msgIt;
-				if (!element) continue;
-				auto item = element->data();
-				if (!item) continue;
+			message.match([&](const MTPDmessage &data) {
+				msgId = data.vid().v;
+			}, [&](const MTPDmessageService &data) {
+				msgId = data.vid().v;
+				isService = true;
+			}, [&](const MTPDmessageEmpty &data) {
+				msgId = data.vid().v;
+				isEmpty = true;
+			});
 
-				if (offsetId > 0 && item->id.bare >= offsetId) {
-					continue;
-				}
+			if (msgId < oldestMsgId) {
+				oldestMsgId = msgId;
+			}
 
-				if (item->id.bare < oldestMsgId) {
-					oldestMsgId = item->id.bare;
-				}
+			if (isService || isEmpty) {
+				continue;
+			}
 
-				bool msgArchived = false;
-				if (_archiver) {
-					msgArchived = _archiver->archiveMessage(item);
-				} else {
-					QJsonObject msgObj;
-					msgObj["id"] = qint64(item->id.bare);
-					msgObj["date"] = qint64(item->date());
-					msgObj["text"] = item->originalText().text;
-					if (const auto from = item->from()) {
-						msgObj["from"] = from->name();
-						msgObj["from_id"] = qint64(from->id.value);
+			auto *item = _mainSession->data().addNewMessage(
+				message,
+				MessageFlags(),
+				NewMessageType::Existing);
+
+			if (item) {
+				_forwardItems.append(item);
+				archived++;
+				_status.archivedMessages++;
+				_status.messagesArchivedThisHour++;
+				_status.messagesArchivedToday++;
+				_status.totalBytesProcessed += item->originalText().text.toUtf8().size();
+				if (item->media()) {
+					if (const auto doc = item->media()->document()) {
+						_status.totalMediaBytes += doc->size;
+					} else if (item->media()->photo()) {
+						_status.totalMediaBytes += 512 * 1024;
 					}
-					if (item->media()) {
-						if (const auto doc = item->media()->document()) {
-							msgObj["has_document"] = true;
-							msgObj["document_name"] = doc->filename();
-							msgObj["document_size"] = qint64(doc->size);
-							msgObj["document_mime"] = doc->mimeString();
-							downloadMedia(item);
-						}
-						if (item->media()->photo()) {
-							msgObj["has_photo"] = true;
-							downloadMedia(item);
-						}
-					}
-					_collectedMessages.append(msgObj);
-					msgArchived = true;
-				}
-
-				if (msgArchived) {
-					archived++;
-					_status.archivedMessages++;
-					_status.messagesArchivedThisHour++;
-					_status.messagesArchivedToday++;
-					const auto textSize = item->originalText().text.toUtf8().size();
-					_status.totalBytesProcessed += textSize;
-					if (item->media()) {
-						if (const auto doc = item->media()->document()) {
-							_status.totalMediaBytes += doc->size;
-						} else if (item->media()->photo()) {
-							_status.totalMediaBytes += 512 * 1024;
-						}
-					}
-					if (_config.simulateReading) {
-						int readTime = calculateReadingTime(
-							item->originalText().text.length());
-						if (readTime > 50) {
-							QThread::msleep(qMin(readTime / 2, 500));
-						}
-					}
-				} else {
-					_status.failedMessages++;
 				}
 			}
 		}
 
 		_currentOffsetId = oldestMsgId;
 
+		Q_EMIT operationLog(QString("Batch: %1 fetched (%2 total collected), hasMore=%3")
+			.arg(archived)
+			.arg(_forwardItems.size())
+			.arg(hasMore));
+
 		if (archived > 0) {
 			_retryCount = 0;
 			_consecutiveBatches++;
 			_status.batchesCompleted++;
 			_status.lastActivityTime = QDateTime::currentDateTime();
+		}
 
-			Q_EMIT operationLog(QString("Server batch %1: archived %2 messages (%3/%4 total)")
-				.arg(_status.batchesCompleted)
-				.arg(archived)
-				.arg(_status.archivedMessages)
-				.arg(_status.totalMessages));
-			Q_EMIT batchCompleted(archived, _status.archivedMessages);
-			Q_EMIT progressChanged(_status.archivedMessages, _status.totalMessages);
-			Q_EMIT sizeUpdated(_status.totalBytesProcessed, _status.totalMediaBytes);
-
-			if (oldestMsgId <= 1 || archived < limit / 2) {
-				completeArchive();
-				return;
-			}
-
+		if (hasMore) {
+			// More messages on server — fetch next batch
 			scheduleNextBatch();
-			saveState();
 		} else {
+			// All done — sort oldest-first and start forwarding
+			std::sort(_forwardItems.begin(), _forwardItems.end(),
+				[](HistoryItem *a, HistoryItem *b) {
+					return a->date() < b->date();
+				});
+			_forwardIndex = 0;
+
+			// Detect real name of deleted account peer
+			_detectedPeerName = detectPeerNameFromMessages(_status.chatId);
+
+			Q_EMIT operationLog(QString("All %1 messages collected, forwarding in chronological order")
+				.arg(_forwardItems.size()));
+			forwardNextItem();
+		}
+	}).fail([this](const MTP::Error &error) {
+		if (error.type().startsWith("FLOOD_WAIT_")) {
+			int waitSecs = error.type().mid(11).toInt();
+			if (waitSecs < 1) waitSecs = 5;
+			Q_EMIT operationLog(QString("FLOOD_WAIT: retrying in %1s").arg(waitSecs));
+			handleFloodWait(waitSecs);
+		} else {
+			_status.lastError = "Fetch failed: " + error.type();
+			Q_EMIT this->error(_status.lastError);
 			_retryCount++;
 			if (_retryCount >= _config.maxRetries) {
 				completeArchive();
 			} else {
-				int retryDelay = _config.maxDelayMs * (_retryCount + 1);
-				_batchTimer->start(retryDelay);
+				scheduleNextBatch();
 			}
 		}
-	});
+	}).send();
 }
 
-void GradualArchiver::processServerMessages(const QVector<HistoryItem*> &messages, int limit) {
-	// This is called when we have a batch of messages from the server
-	// Process them in natural order (oldest to newest or randomized)
-
-	int archived = 0;
-	qint64 oldestMsgId = _currentOffsetId > 0 ? _currentOffsetId : INT64_MAX;
-
-	for (auto item : messages) {
-		if (!item) continue;
-		if (archived >= limit) break;
-
-		// Track oldest message
-		if (item->id.bare < oldestMsgId) {
-			oldestMsgId = item->id.bare;
-		}
-
-		// Archive the message
-		bool msgArchived = false;
-		if (_archiver) {
-			msgArchived = _archiver->archiveMessage(item);
-		} else {
-			QJsonObject msgObj;
-			msgObj["id"] = qint64(item->id.bare);
-			msgObj["date"] = qint64(item->date());
-			msgObj["text"] = item->originalText().text;
-			if (const auto from = item->from()) {
-				msgObj["from"] = from->name();
-				msgObj["from_id"] = qint64(from->id.value);
-			}
-			_collectedMessages.append(msgObj);
-			msgArchived = true;
-		}
-
-		if (msgArchived) {
-			archived++;
-			_status.archivedMessages++;
-			_status.messagesArchivedThisHour++;
-			_status.messagesArchivedToday++;
-
-			// Track content size
-			_status.totalBytesProcessed += item->originalText().text.toUtf8().size();
-
-			// Download media if present
-			if (item->media()) {
-				downloadMedia(item);
-			}
-		}
-	}
-
-	_currentOffsetId = oldestMsgId;
-}
-
-void GradualArchiver::downloadMedia(not_null<HistoryItem*> item) {
-	// Download media without restrictions by using normal media loading
-	// This bypasses any export restrictions because it's the same as viewing the media
-
-	if (!item->media()) return;
-
-	// For documents (files, videos, voice messages, etc.)
-	if (const auto doc = item->media()->document()) {
-		// Create or get the document media holder
-		auto docMedia = doc->createMediaView();
-		if (docMedia) {
-			// Request automatic download - this uses normal loading path
-			// which bypasses export restrictions
-			doc->save(
-				Data::FileOrigin(FullMsgId(item->history()->peer->id, item->id)),
-				QString()); // Empty path = use default cache location
-
-			Q_EMIT operationLog(QString("Downloading: %1 (%2 bytes)")
-				.arg(doc->filename())
-				.arg(doc->size));
-		}
-	}
-
-	// For photos
-	if (const auto photo = item->media()->photo()) {
-		auto photoMedia = photo->createMediaView();
-		if (photoMedia) {
-			// Load the largest available size
-			photoMedia->wanted(Data::PhotoSize::Large,
-				Data::FileOrigin(FullMsgId(item->history()->peer->id, item->id)));
-
-			Q_EMIT operationLog("Downloading photo...");
-		}
-	}
-}
-
-QVector<GradualArchiver::DeletedAccountChat> GradualArchiver::scanDeletedAccounts() {
+QVector<DeletedAccountArchiver::DeletedAccountChat> DeletedAccountArchiver::scanDeletedAccounts() {
 	QVector<DeletedAccountChat> result;
 	if (!_session) return result;
 
@@ -1340,7 +788,7 @@ QVector<GradualArchiver::DeletedAccountChat> GradualArchiver::scanDeletedAccount
 	return result;
 }
 
-QString GradualArchiver::extractDeletedAccountName(qint64 peerId) {
+QString DeletedAccountArchiver::extractDeletedAccountName(qint64 peerId) {
 	if (!_session) return QString();
 
 	PeerId pid(peerId);
@@ -1386,7 +834,7 @@ QString GradualArchiver::extractDeletedAccountName(qint64 peerId) {
 	return QString();
 }
 
-QString GradualArchiver::transliterateToCyrillic(const QString &latin) {
+QString DeletedAccountArchiver::transliterateToCyrillic(const QString &latin) {
 	// Common Latin→Cyrillic transliteration (reverse of GOST/passport style)
 	static const QVector<QPair<QString, QString>> rules = {
 		{"shch", "щ"}, {"sch", "щ"},
@@ -1438,7 +886,7 @@ QString GradualArchiver::transliterateToCyrillic(const QString &latin) {
 	return result;
 }
 
-QString GradualArchiver::detectPeerNameFromMessages(qint64 peerId) {
+QString DeletedAccountArchiver::detectPeerNameFromMessages(qint64 peerId) {
 	if (_forwardItems.isEmpty() || !_mainSession) return QString();
 
 	QHash<QString, int> firstNameCandidates;
@@ -1544,7 +992,7 @@ QString GradualArchiver::detectPeerNameFromMessages(qint64 peerId) {
 	return bestName;
 }
 
-void GradualArchiver::createArchiveGroup(const QString &title, Fn<void(qint64)> done) {
+void DeletedAccountArchiver::createArchiveGroup(const QString &title, Fn<void(qint64)> done) {
 	if (!_mainSession) {
 		Q_EMIT error("Main session not available for group creation");
 		return;
@@ -1585,14 +1033,14 @@ void GradualArchiver::createArchiveGroup(const QString &title, Fn<void(qint64)> 
 		}
 	}).fail([this](const MTP::Error &error) {
 		_status.lastError = "Group creation failed: " + error.type();
-		_status.state = GradualArchiveStatus::State::Failed;
+		_status.state = DeletedArchiveStatus::State::Failed;
 		Q_EMIT stateChanged(_status.state);
 		Q_EMIT this->error(_status.lastError);
 	}).send();
 }
 
-bool GradualArchiver::startDeletedAccountArchive(const GradualArchiveConfig &config) {
-	if (_status.state == GradualArchiveStatus::State::Running) {
+bool DeletedAccountArchiver::startDeletedAccountArchive(const DeletedArchiveConfig &config) {
+	if (_status.state == DeletedArchiveStatus::State::Running) {
 		Q_EMIT error("Archive already in progress. Cancel first.");
 		return false;
 	}
@@ -1603,7 +1051,6 @@ bool GradualArchiver::startDeletedAccountArchive(const GradualArchiveConfig &con
 	}
 
 	auto localConfig = config;
-	localConfig.forwardMode = true;
 
 	_deletedChats = scanDeletedAccounts();
 
@@ -1670,10 +1117,10 @@ bool GradualArchiver::startDeletedAccountArchive(const GradualArchiveConfig &con
 	return true;
 }
 
-void GradualArchiver::startNextDeletedChat() {
+void DeletedAccountArchiver::startNextDeletedChat() {
 	if (_currentDeletedChatIndex >= _deletedChats.size()) {
 		// All chats processed
-		_status.state = GradualArchiveStatus::State::Completed;
+		_status.state = DeletedArchiveStatus::State::Completed;
 		Q_EMIT operationLog(QString("All %1 deleted account chats archived")
 			.arg(_deletedChats.size()));
 		Q_EMIT stateChanged(_status.state);
@@ -1694,16 +1141,16 @@ void GradualArchiver::startNextDeletedChat() {
 	// Send chat separator first
 	if (_config.addChatSeparators) {
 		sendChatSeparator(chat, [this, chat]() {
-			// Then start the gradual archive for this chat
-			// Use the existing startGradualArchive which handles everything
-			startGradualArchive(chat.peerId, _config);
+			// Then start forwarding this chat
+			// Use the existing startChatForward which handles everything
+			startChatForward(chat.peerId, _config);
 		});
 	} else {
-		startGradualArchive(chat.peerId, _config);
+		startChatForward(chat.peerId, _config);
 	}
 }
 
-void GradualArchiver::sendTextToGroup(qint64 groupPeerId, const QString &text, Fn<void()> done) {
+void DeletedAccountArchiver::sendTextToGroup(qint64 groupPeerId, const QString &text, Fn<void()> done) {
 	if (!_mainSession) {
 		if (done) done();
 		return;
@@ -1731,7 +1178,7 @@ void GradualArchiver::sendTextToGroup(qint64 groupPeerId, const QString &text, F
 	});
 }
 
-void GradualArchiver::sendDateHeader(const QDate &date, Fn<void()> done) {
+void DeletedAccountArchiver::sendDateHeader(const QDate &date, Fn<void()> done) {
 	if (_config.forwardTargetGroupId == 0) {
 		if (done) done();
 		return;
@@ -1745,7 +1192,7 @@ void GradualArchiver::sendDateHeader(const QDate &date, Fn<void()> done) {
 	sendTextToGroup(_config.forwardTargetGroupId, header, done);
 }
 
-void GradualArchiver::sendChatSeparator(const DeletedAccountChat &chat, Fn<void()> done) {
+void DeletedAccountArchiver::sendChatSeparator(const DeletedAccountChat &chat, Fn<void()> done) {
 	if (_config.forwardTargetGroupId == 0) {
 		if (done) done();
 		return;
@@ -1777,19 +1224,7 @@ void GradualArchiver::sendChatSeparator(const DeletedAccountChat &chat, Fn<void(
 	sendTextToGroup(_config.forwardTargetGroupId, text, done);
 }
 
-void GradualArchiver::forwardCollectedBatch() {
-	// Legacy path — forwarding is now initiated directly from fetchBatchFromServer
-	// after sorting _forwardItems and calling forwardNextItem.
-	// This method is kept for the non-forward-mode path.
-	if (!_forwardItems.isEmpty()) {
-		_forwardIndex = 0;
-		forwardNextItem();
-		return;
-	}
-	scheduleNextBatch();
-}
-
-void GradualArchiver::forwardNextItem() {
+void DeletedAccountArchiver::forwardNextItem() {
 	if (_forwardIndex >= _forwardItems.size()) {
 		_forwardItems.clear();
 		scheduleNextBatch();
@@ -1799,7 +1234,7 @@ void GradualArchiver::forwardNextItem() {
 	doForwardItem();
 }
 
-void GradualArchiver::doForwardItem() {
+void DeletedAccountArchiver::doForwardItem() {
 	if (_forwardIndex >= _forwardItems.size()) {
 		_forwardItems.clear();
 		scheduleNextBatch();

@@ -123,7 +123,7 @@ Sandbox::Sandbox(int &argc, char **argv)
 #endif // Q_OS_MACOS
 
 	// Prevent Qt from terminating the app when the last visible window closes —
-	// the gradual export panel hides itself while work continues, and MCP tool
+	// the export panel can hide itself while work continues, and MCP tool
 	// calls must survive a windowless moment. Telegram manages its own quit
 	// lifecycle through Core::Quit().
 	setQuitOnLastWindowClosed(false);

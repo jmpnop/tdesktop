@@ -8,7 +8,7 @@
 
 #include "mcp_server.h"
 #include "chat_archiver.h"
-#include "gradual_archiver.h"
+#include "deleted_account_archiver.h"
 #include "analytics.h"
 #include "semantic_search.h"
 #include "batch_operations.h"
@@ -75,9 +75,6 @@
 #include "styles/style_boxes.h"
 #include "core/file_utilities.h"
 #include "core/application.h"
-#include "export/export_manager.h"
-#include "export/export_settings.h"
-#include "export/output/export_output_abstract.h"
 #include "mtproto/mtp_instance.h"
 #include "data/data_peer_id.h"
 #include "api/api_credits.h"

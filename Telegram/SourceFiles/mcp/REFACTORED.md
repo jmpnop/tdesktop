@@ -71,7 +71,7 @@ deleted-account tools and `create_giveaway`. No client could discover them, and
 implementation actually reads rather than from its name.
 **Caller impact:** eight tools became discoverable.
 
-#### P2-2: `start_gradual_export` — duplicate advertisement
+#### P2-2: gradual export start tool — duplicate advertisement (tool removed in 7.5.1g)
 **Principle violated:** POSD #15 — Consistency
 **Before:** advertised twice with different descriptions and different defaults
 (3000/15000 ms vs 2000/5000 ms). The second omitted `export_format` and
