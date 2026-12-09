@@ -17,6 +17,7 @@
 #include "dialogs/dialogs_row.h"
 #include "history/history.h"
 #include "history/history_item.h"
+#include "history/history_item_components.h"
 #include "history/history_unread_things.h"
 #include "history/view/history_view_element.h"
 #include "apiwrap.h"
@@ -190,6 +191,9 @@ QJsonObject Host::MessageJson(not_null<HistoryItem*> item) {
 	if (item->forbidsForward()) {
 		result["protected"] = true;
 	}
+	if (item->Has<HistoryMessageForwarded>()) {
+		result["forwarded"] = true;
+	}
 	return result;
 }
 
@@ -197,7 +201,7 @@ namespace {
 
 [[nodiscard]] QJsonObject DialogJson(not_null<History*> history) {
 	const auto peer = history->peer;
-	return QJsonObject{
+	auto result = QJsonObject{
 		{ "peer", PeerString(peer) },
 		{ "title", peer->name() },
 		{ "type", PeerType(peer) },
@@ -206,6 +210,11 @@ namespace {
 		{ "muted", history->muted() },
 		{ "last_date", double(history->chatListTimeId()) },
 	};
+	// The client's own flag, set from userEmpty or a deleted user: no request.
+	if (const auto user = peer->asUser(); user && user->isInaccessible()) {
+		result["deleted"] = true;
+	}
+	return result;
 }
 
 [[nodiscard]] QJsonObject PeerJson(not_null<PeerData*> peer) {
@@ -227,6 +236,8 @@ namespace {
 		result["premium"] = user->isPremium();
 		result["contact"] = user->isContact();
 		result["deleted"] = user->isInaccessible();
+		result["first_name"] = user->firstName;
+		result["last_name"] = user->lastName;
 	} else if (const auto channel = peer->asChannel()) {
 		if (channel->membersCountKnown()) {
 			result["members"] = channel->membersCount();
