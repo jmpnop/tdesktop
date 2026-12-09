@@ -6,6 +6,7 @@
 #include "mcp/mcp_host_api.h"
 
 #include "mcp/mcp_host_api_common.h"
+#include "data/data_session.h"
 #include "data/data_changes.h"
 #include "data/data_document.h"
 #include "data/data_media_types.h"
@@ -33,11 +34,37 @@ constexpr auto kMaxPollTimeout = 30000;
 		u"newMessage"_q,
 		u"edit"_q,
 		u"delete"_q,
+		u"removed"_q,
 		u"mediaExpiring"_q,
 		u"storyExpiring"_q,
 		u"unreadChanged"_q,
 	};
 	return result;
+}
+
+[[nodiscard]] QString RemovalReasonName(Data::ItemRemovalReason reason) {
+	using Reason = Data::ItemRemovalReason;
+	switch (reason) {
+	case Reason::Own: return u"own"_q;
+	case Reason::Revoked: return u"revoked"_q;
+	case Reason::Expired: return u"expired"_q;
+	case Reason::Cleared: return u"cleared"_q;
+	case Reason::Range: return u"range"_q;
+	case Reason::Local:
+	case Reason::Unload: break;
+	}
+	return u"local"_q;
+}
+
+// Items that live outside a chat's history: their removal is not a deletion.
+[[nodiscard]] bool OutsideHistory(not_null<const HistoryItem*> item) {
+	return item->isScheduled()
+		|| item->isBusinessShortcut()
+		|| item->isWelcomeTemplate()
+		|| item->isSavedMusicItem()
+		|| item->isEphemeral()
+		|| item->isSponsored()
+		|| item->isAdminLogEntry();
 }
 
 [[nodiscard]] QJsonValue OrNull(const QString &value) {
@@ -120,10 +147,16 @@ void HostApi::bindSessionEvents(Main::Session *session) {
 			return;
 		}
 		const auto added = (update.flags & MessageFlag::NewAdded);
-		push(QJsonObject{
+		auto event = QJsonObject{
 			{ "kind", added ? u"newMessage"_q : u"edit"_q },
 			{ "message", MessageJson(item) },
-		});
+		};
+		// An edit that lands in the same update as its message would
+		// otherwise be lost inside newMessage.
+		if (added && (update.flags & MessageFlag::Edited)) {
+			event["edited"] = true;
+		}
+		push(std::move(event));
 		if (added) {
 			if (auto expiring = MediaExpiring(item); !expiring.isEmpty()) {
 				push(std::move(expiring));
@@ -148,6 +181,24 @@ void HostApi::bindSessionEvents(Main::Session *session) {
 					: QJsonValue(QJsonValue::Null) },
 			});
 		}
+	}, _sessionEvents);
+
+	// itemRemoved() fires while the item is still readable.
+	session->data().itemRemoved(
+	) | rpl::on_next([=](not_null<const HistoryItem*> item) {
+		const auto reason = Data::CurrentItemRemovalReason();
+		if (reason == Data::ItemRemovalReason::Unload
+			|| OutsideHistory(item)) {
+			return;
+		}
+		const auto raw = const_cast<HistoryItem*>(item.get());
+		push(QJsonObject{
+			{ "kind", u"removed"_q },
+			{ "peer", PeerString(item->history()->peer) },
+			{ "id", double(item->id.bare) },
+			{ "reason", RemovalReasonName(reason) },
+			{ "message", MessageJson(raw) },
+		});
 	}, _sessionEvents);
 
 	session->changes().storyUpdates(

@@ -194,6 +194,18 @@ QJsonObject Host::MessageJson(not_null<HistoryItem*> item) {
 	if (item->Has<HistoryMessageForwarded>()) {
 		result["forwarded"] = true;
 	}
+	if (const auto edited = item->Get<HistoryMessageEdited>()) {
+		if (edited->date) {
+			result["edit_date"] = double(edited->date);
+		}
+	}
+	if (const auto from = item->from()) {
+		result["from_name"] = from->name();
+		result["from_username"] = from->username();
+	}
+	if (item->isSending() || item->hasFailed()) {
+		result["pending"] = true;
+	}
 	return result;
 }
 
@@ -209,6 +221,7 @@ namespace {
 		{ "unread_mentions", history->unreadMentions().count(0) },
 		{ "muted", history->muted() },
 		{ "last_date", double(history->chatListTimeId()) },
+		{ "username", peer->username() },
 	};
 	// The client's own flag, set from userEmpty or a deleted user: no request.
 	if (const auto user = peer->asUser(); user && user->isInaccessible()) {
@@ -242,9 +255,23 @@ namespace {
 		if (channel->membersCountKnown()) {
 			result["members"] = channel->membersCount();
 		}
+		result["is_creator"] = channel->amCreator();
+		result["in_news"] = channel->inNews();
 	} else if (const auto chat = peer->asChat()) {
 		result["members"] = chat->count;
 	}
+	result["spam_marked"] = peer->isSpamMarked();
+	auto loaded = 0;
+	if (const auto history = peer->owner().historyLoaded(peer)) {
+		for (const auto &block : history->blocks) {
+			for (const auto &view : block->messages) {
+				if (view->data()->isRegular()) {
+					++loaded;
+				}
+			}
+		}
+	}
+	result["loaded_messages"] = loaded;
 	return result;
 }
 
@@ -332,7 +359,8 @@ QJsonObject HostApi::modelHistory(const QJsonObject &params) const {
 			const auto &views = (*b)->messages;
 			for (auto v = views.rbegin(); v != views.rend(); ++v) {
 				const auto item = (*v)->data();
-				if (!item->isRegular()
+				const auto pending = item->isSending() || item->hasFailed();
+				if ((!item->isRegular() && !pending)
 					|| (offsetId && item->id.bare >= offsetId)) {
 					continue;
 				} else if (messages.size() == limit) {
