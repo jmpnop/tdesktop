@@ -1,3 +1,7 @@
+7.5.1i (09.12.26)
+
+- host.model marks deleted users ("deleted": true) in dialogs rows, marks forwarded messages ("forwarded": true), and gives a user's first_name and last_name in peer. All from the client's own data, with no network call.
+
 7.5.1h (09.12.26)
 
 - host.files path returns where host.files download saved a photo; before, it gave a path only for documents.
