@@ -1,3 +1,7 @@
+7.5.1k (09.12.26)
+
+- Deleted-account archiving moved to TeleBox's Archiver plugin. The client no longer carries its six tools (list_deleted_accounts, archive_deleted_accounts, get_deleted_archive_status, pause_deleted_archive, resume_deleted_archive, cancel_deleted_archive) or the archiver behind them. list_deleted_channels stays.
+
 7.5.1j (09.12.26)
 
 - host.events gains the removed kind: every message the client removes, with the reason (own, revoked, expired, cleared, range or local). newMessage carries "edited" when an edit arrives with the message.
