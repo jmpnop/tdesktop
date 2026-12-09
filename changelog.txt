@@ -1,3 +1,8 @@
+7.5.1j (09.12.26)
+
+- host.events gains the removed kind: every message the client removes, with the reason (own, revoked, expired, cleared, range or local). newMessage carries "edited" when an edit arrives with the message.
+- host.model message JSON carries edit_date, from_name, from_username and "pending" for unsent messages, which history now includes. dialogs rows carry username; peer carries loaded_messages, spam_marked, and is_creator and in_news for channels.
+
 7.5.1i (09.12.26)
 
 - host.model marks deleted users ("deleted": true) in dialogs rows, marks forwarded messages ("forwarded": true), and gives a user's first_name and last_name in peer. All from the client's own data, with no network call.
