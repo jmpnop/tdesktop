@@ -19,6 +19,12 @@
 #include "history/history_item.h"
 #include "history/history_unread_things.h"
 #include "history/view/history_view_element.h"
+#include "apiwrap.h"
+#include "base/weak_ptr.h"
+#include "data/data_session.h"
+#include "main/main_session.h"
+
+#include <QtCore/QTimer>
 
 namespace MCP {
 namespace {
@@ -27,6 +33,69 @@ using namespace Host;
 
 constexpr auto kMaxDialogs = 500;
 constexpr auto kMaxMessages = 200;
+constexpr auto kDialogsWait = crl::time(30'000);
+
+[[nodiscard]] bool DialogsComplete(not_null<Main::Session*> session) {
+	auto &data = session->data();
+	return data.chatsListLoaded(nullptr)
+		&& data.chatsListLoaded(data.folder(Data::Folder::kId));
+}
+
+// Drives the client's own chat-list loading, the main list and the archive,
+// page by page as scrolling the chats list does, until ready() holds or both
+// lists are complete. done(true) then runs once. done(false) runs instead
+// after kDialogsWait, or when the account changes while loading.
+void LoadDialogsUntil(
+		not_null<Main::Session*> session,
+		Fn<bool()> ready,
+		Fn<void(bool)> done) {
+	if (ready() || DialogsComplete(session)) {
+		done(true);
+		return;
+	}
+	struct State {
+		rpl::lifetime lifetime;
+		bool finished = false;
+	};
+	const auto state = std::make_shared<State>();
+	const auto weak = base::make_weak(session);
+	const auto finish = [=](bool ok) {
+		if (state->finished) {
+			return;
+		}
+		state->finished = true;
+		state->lifetime.destroy();
+		done(ok && weak && ActiveSession() == weak.get());
+	};
+	const auto archive = session->data().folder(Data::Folder::kId);
+	const auto step = [=] {
+		const auto strong = weak.get();
+		if (state->finished) {
+			return;
+		} else if (!strong || ActiveSession() != strong) {
+			finish(false);
+		} else if (ready() || DialogsComplete(strong)) {
+			finish(true);
+		} else {
+			// Both requests are no-ops while a page is in flight.
+			if (!strong->data().chatsListLoaded(nullptr)) {
+				strong->api().requestDialogs(nullptr);
+			}
+			if (!strong->data().chatsListLoaded(archive)) {
+				strong->api().requestDialogs(archive);
+			}
+		}
+	};
+	// Not tied to the session, so it also ends a wait the account's logout cut.
+	QTimer::singleShot(kDialogsWait, qApp, [=] { finish(false); });
+	rpl::merge(
+		session->data().chatsListChanges(),
+		session->data().chatsListLoadedEvents()
+	) | rpl::on_next([=](Data::Folder*) {
+		crl::on_main(weak, step);
+	}, state->lifetime);
+	step();
+}
 
 [[nodiscard]] QString PeerType(not_null<PeerData*> peer) {
 	if (const auto user = peer->asUser()) {
@@ -170,39 +239,66 @@ namespace {
 
 } // namespace
 
-QJsonObject HostApi::modelDialogs(const QJsonObject &params) const {
+void HostApi::modelDialogs(
+		const QJsonObject &params,
+		Fn<void(QJsonObject)> reply) const {
 	const auto session = ActiveSession();
 	if (!session) {
-		return Error(u"not_logged_in"_q, u"Tlgrm is not logged in"_q);
+		reply(Error(u"not_logged_in"_q, u"Tlgrm is not logged in"_q));
+		return;
 	}
 	const auto folder = params["folder"].toInt();
 	if (folder != 0 && folder != 1) {
-		return InvalidParams(u"folder: 0 (main) or 1 (archive)"_q);
+		reply(InvalidParams(u"folder: 0 (main) or 1 (archive)"_q));
+		return;
 	}
 	const auto limit = std::clamp(params["limit"].toInt(100), 1, kMaxDialogs);
-	const auto offset = params["offset"].toString().toInt();
-	const auto list = folder
-		? session->data().folder(Data::Folder::kId)->chatsList()
-		: session->data().chatsList();
-	auto dialogs = QJsonArray();
-	auto index = 0;
-	auto more = false;
-	for (const auto &row : *list->indexed()) {
-		const auto history = row->history();
-		if (!history || index++ < offset) {
-			continue;
-		} else if (dialogs.size() == limit) {
-			more = true;
-			break;
+	const auto offset = std::max(params["offset"].toString().toInt(), 0);
+	const auto list = [=] {
+		return folder
+			? session->data().folder(Data::Folder::kId)->chatsList()
+			: session->data().chatsList();
+	};
+	// One row past the page tells whether another page follows.
+	const auto ready = [=] {
+		return list()->loaded()
+			|| (list()->indexed()->size() > offset + limit);
+	};
+	LoadDialogsUntil(session, ready, [=](bool ok) {
+		if (ActiveSession() != session) {
+			reply(Error(
+				u"account_changed"_q,
+				u"The account changed while the chat list was loading"_q));
+			return;
 		}
-		dialogs.append(DialogJson(history));
-	}
-	return Result(QJsonObject{
-		{ "dialogs", dialogs },
-		{ "loaded", list->loaded() },
-		{ "next_offset", more
-			? QJsonValue(QString::number(offset + dialogs.size()))
-			: QJsonValue(QJsonValue::Null) },
+		const auto loaded = list()->loaded();
+		auto dialogs = QJsonArray();
+		auto index = 0;
+		auto more = false;
+		for (const auto &row : *list()->indexed()) {
+			const auto history = row->history();
+			if (!history || index++ < offset) {
+				continue;
+			} else if (dialogs.size() == limit) {
+				more = true;
+				break;
+			}
+			dialogs.append(DialogJson(history));
+		}
+		if (!ok && !loaded && dialogs.isEmpty()) {
+			reply(Error(
+				u"timeout"_q,
+				u"The chat list did not load in time, retry the same offset"_q));
+			return;
+		}
+		// next_offset is null only at the list's real end.
+		reply(Result(QJsonObject{
+			{ "dialogs", dialogs },
+			{ "loaded", loaded },
+			{ "next_offset", (more || !loaded)
+				? QJsonValue(QString::number(offset + dialogs.size()))
+				: QJsonValue(QJsonValue::Null) },
+		}));
 	});
 }
 
@@ -247,15 +343,37 @@ QJsonObject HostApi::modelHistory(const QJsonObject &params) const {
 	});
 }
 
-QJsonObject HostApi::modelPeer(const QJsonObject &params) const {
+void HostApi::modelPeer(
+		const QJsonObject &params,
+		Fn<void(QJsonObject)> reply) const {
 	const auto session = ActiveSession();
 	if (!session) {
-		return Error(u"not_logged_in"_q, u"Tlgrm is not logged in"_q);
+		reply(Error(u"not_logged_in"_q, u"Tlgrm is not logged in"_q));
+		return;
 	}
-	const auto peer = ResolvePeer(session, params["peer"]);
-	return peer
-		? Result(PeerJson(peer))
-		: InvalidParams(u"peer: not a peer this account has loaded"_q);
+	const auto id = PeerIdFromJson(params["peer"]);
+	if (!id) {
+		reply(InvalidParams(u"peer: a user, chat or channel peer id"_q));
+		return;
+	}
+	const auto ready = [=] {
+		return session->data().peerLoaded(id) != nullptr;
+	};
+	LoadDialogsUntil(session, ready, [=](bool ok) {
+		if (ActiveSession() != session) {
+			reply(Error(
+				u"account_changed"_q,
+				u"The account changed while the chat list was loading"_q));
+		} else if (const auto peer = session->data().peerLoaded(id)) {
+			reply(Result(PeerJson(peer)));
+		} else if (!ok) {
+			reply(Error(
+				u"timeout"_q,
+				u"The chat list did not load in time, retry"_q));
+		} else {
+			reply(InvalidParams(u"peer: this account has no such chat"_q));
+		}
+	});
 }
 
 QJsonObject HostApi::modelMessage(const QJsonObject &params) const {

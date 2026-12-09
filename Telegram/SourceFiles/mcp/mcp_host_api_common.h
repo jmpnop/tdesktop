@@ -66,18 +66,23 @@ constexpr auto kHostErrorCode = -32010;
 	return QString::number(peer->id.value);
 }
 
-[[nodiscard]] inline PeerData *ResolvePeer(
-		not_null<Main::Session*> session,
-		const QJsonValue &value) {
+// A user, chat or channel peer id, or an empty PeerId when the value isn't one.
+[[nodiscard]] inline PeerId PeerIdFromJson(const QJsonValue &value) {
 	auto ok = false;
 	const auto raw = value.isString()
 		? value.toString().trimmed().toULongLong(&ok)
 		: quint64(value.toVariant().toLongLong(&ok));
 	const auto id = PeerId(raw);
-	if (!ok || !raw || (!peerIsUser(id) && !peerIsChat(id) && !peerIsChannel(id))) {
-		return nullptr;
-	}
-	return session->data().peerLoaded(id);
+	return (ok && raw && (peerIsUser(id) || peerIsChat(id) || peerIsChannel(id)))
+		? id
+		: PeerId();
+}
+
+[[nodiscard]] inline PeerData *ResolvePeer(
+		not_null<Main::Session*> session,
+		const QJsonValue &value) {
+	const auto id = PeerIdFromJson(value);
+	return id ? session->data().peerLoaded(id) : nullptr;
 }
 
 [[nodiscard]] QJsonObject MessageJson(not_null<HistoryItem*> item);

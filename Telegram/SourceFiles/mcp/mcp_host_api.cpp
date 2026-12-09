@@ -136,11 +136,11 @@ void HostApi::call(
 	} else if (method == u"host.session.waitOnline"_q) {
 		waitOnline(params, std::move(reply));
 	} else if (method == u"host.model.dialogs"_q) {
-		reply(modelDialogs(params));
+		modelDialogs(params, reply);
 	} else if (method == u"host.model.history"_q) {
 		reply(modelHistory(params));
 	} else if (method == u"host.model.peer"_q) {
-		reply(modelPeer(params));
+		modelPeer(params, reply);
 	} else if (method == u"host.model.message"_q) {
 		reply(modelMessage(params));
 	} else if (method == u"host.files.download"_q) {
