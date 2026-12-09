@@ -1,3 +1,7 @@
+7.5.1o (09.12.26)
+
+- The archive group moved to TeleBox plugins: archive store, retention, analytics, semantic search, chat tools (list_chats, get_chat_info, read_messages, search_messages), archive readers and bots. The client drops their 42 tools, its three archive resources and the archiver, analytics, semantic search and bot engines behind them, leaving 420 tools.
+
 7.5.1n (09.12.26)
 
 - host.events reports edit for every history item the client sees change, service messages (a pin's notice) and local items included. Message JSON marks "service": true and "local": true.
