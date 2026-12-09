@@ -771,6 +771,8 @@ void History::destroyMessagesByDates(TimeId minDate, TimeId maxDate) {
 			toDestroy.push_back(message.get());
 		}
 	}
+	const auto removal = Data::ItemRemovalScope(
+		Data::ItemRemovalReason::Range);
 	if (!toDestroy.empty()) {
 		owner().notifyItemsAboutToBeDestroyed(toDestroy);
 	}
@@ -787,6 +789,8 @@ void History::destroyMessagesByTopic(MsgId topicRootId) {
 			toDestroy.push_back(message.get());
 		}
 	}
+	const auto removal = Data::ItemRemovalScope(
+		Data::ItemRemovalReason::Range);
 	if (!toDestroy.empty()) {
 		owner().notifyItemsAboutToBeDestroyed(toDestroy);
 	}
@@ -804,6 +808,8 @@ void History::destroyMessagesBySublist(not_null<PeerData*> sublistPeer) {
 			toDestroy.push_back(message.get());
 		}
 	}
+	const auto removal = Data::ItemRemovalScope(
+		Data::ItemRemovalReason::Range);
 	if (!toDestroy.empty()) {
 		owner().notifyItemsAboutToBeDestroyed(toDestroy);
 	}
@@ -4476,6 +4482,8 @@ void History::clear(ClearType type, bool markEmpty) {
 	if (type == ClearType::Unload) {
 		_loadedAtTop = _loadedAtBottom = markEmpty;
 	} else {
+		const auto removal = Data::ItemRemovalScope(
+			Data::ItemRemovalReason::Cleared);
 		// Leave the 'sending' messages in local messages.
 		auto local = std::vector<not_null<HistoryItem*>>();
 		local.reserve(_clientSideMessages.size());
@@ -4535,6 +4543,8 @@ void History::clear(ClearType type, bool markEmpty) {
 }
 
 void History::clearUpTill(MsgId availableMinId) {
+	const auto removal = Data::ItemRemovalScope(
+		Data::ItemRemovalReason::Cleared);
 	Tgw::ClearHistoryStorage(this, availableMinId);
 	if (const auto hint = _topMessageHint.get()) {
 		hint->clearedUpTill(availableMinId);

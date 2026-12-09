@@ -319,6 +319,20 @@ void EnumerateStaticMediaPhotos(
 
 } // namespace
 
+static ItemRemovalReason CurrentRemovalReasonValue = ItemRemovalReason::Local;
+
+ItemRemovalScope::ItemRemovalScope(ItemRemovalReason reason)
+: _was(std::exchange(CurrentRemovalReasonValue, reason)) {
+}
+
+ItemRemovalScope::~ItemRemovalScope() {
+	CurrentRemovalReasonValue = _was;
+}
+
+ItemRemovalReason CurrentItemRemovalReason() {
+	return CurrentRemovalReasonValue;
+}
+
 Session::Session(not_null<Main::Session*> session)
 : _session(session)
 , _cache(Core::App().databases().get(
@@ -527,6 +541,7 @@ void Session::subscribeForTopicRepliesLists() {
 }
 
 void Session::clear() {
+	const auto removal = ItemRemovalScope(ItemRemovalReason::Unload);
 	_sessionDataAboutToBeCleared.fire({});
 
 	// Optimization: clear notifications before destroying items.
@@ -3290,6 +3305,7 @@ void Session::checkTTLs() {
 		expired.insert(expired.end(), items.begin(), items.end());
 	}
 	if (!expired.empty()) {
+		const auto removal = ItemRemovalScope(ItemRemovalReason::Expired);
 		notifyItemsAboutToBeDestroyed(expired);
 		for (const auto &item : expired) {
 			item->destroy();
@@ -3440,6 +3456,7 @@ void Session::processMessagesDeleted(
 		}
 	}
 	if (!toDestroy.empty()) {
+		const auto removal = ItemRemovalScope(ItemRemovalReason::Revoked);
 		notifyItemsAboutToBeDestroyed(toDestroy);
 		for (const auto &item : toDestroy) {
 			item->destroy();
@@ -3472,6 +3489,7 @@ void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
 		}
 	}
 	if (!toDestroy.empty()) {
+		const auto removal = ItemRemovalScope(ItemRemovalReason::Revoked);
 		notifyItemsAboutToBeDestroyed(toDestroy);
 		for (const auto &item : toDestroy) {
 			item->destroy();

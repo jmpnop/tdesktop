@@ -167,6 +167,33 @@ struct ViewRemoval {
 	ViewRemovalReason reason = ViewRemovalReason::Removed;
 };
 
+// Why the client removes a message, for the itemRemoved() events fired
+// while an ItemRemovalScope is alive. Main thread only; scopes nest.
+enum class ItemRemovalReason {
+	Local, // Any removal without a more specific scope.
+	Own, // Deleted in this client.
+	Revoked, // Deleted by Telegram: the other side or another device.
+	Expired, // Auto-delete or self-destruct.
+	Cleared, // History cleared.
+	Range, // Deleted by date range, topic or sublist.
+	Unload, // The session's data is being torn down: not a deletion.
+};
+
+class ItemRemovalScope final {
+public:
+	explicit ItemRemovalScope(ItemRemovalReason reason);
+	~ItemRemovalScope();
+
+	ItemRemovalScope(const ItemRemovalScope &) = delete;
+	ItemRemovalScope &operator=(const ItemRemovalScope &) = delete;
+
+private:
+	ItemRemovalReason _was = ItemRemovalReason::Local;
+
+};
+
+[[nodiscard]] ItemRemovalReason CurrentItemRemovalReason();
+
 class Session final {
 public:
 	using ViewElement = HistoryView::Element;
