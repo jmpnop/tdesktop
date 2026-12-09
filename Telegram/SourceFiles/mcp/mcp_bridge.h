@@ -68,9 +68,6 @@ private:
 
 	// Command handlers
 	QJsonObject handlePing(const QJsonObject &params);
-	QJsonObject handleGetMessages(const QJsonObject &params);
-	QJsonObject handleSearchLocal(const QJsonObject &params);
-	QJsonObject handleGetDialogs(const QJsonObject &params);
 
 	QLocalServer *_server = nullptr;
 	QString _socketPath;

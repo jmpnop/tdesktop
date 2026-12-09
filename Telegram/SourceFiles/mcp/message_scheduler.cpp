@@ -8,7 +8,6 @@
 #include "apiwrap.h"
 #include "api/api_text_entities.h"
 #include "data/data_peer.h"
-#include "chat_archiver.h"
 
 #include <QtCore/QFile>
 #include <QtCore/QDir>

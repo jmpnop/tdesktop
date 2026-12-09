@@ -45,10 +45,6 @@ enum class SendMediaType; // storage/localimageloader.h — used by sendPrepared
 namespace MCP {
 
 // Forward declarations
-class ChatArchiver;
-class EphemeralArchiver;
-class Analytics;
-class SemanticSearch;
 class BatchOperations;
 class MessageScheduler;
 class AuditLogger;
@@ -57,7 +53,6 @@ class VoiceTranscription;
 class TextToSpeech;
 class LocalLLM;
 class VideoGenerator;
-class BotManager;
 class CacheManager;
 
 // MCP Protocol types
@@ -153,13 +148,10 @@ private:
 	QJsonObject handleGetPrompt(const QJsonObject &params);
 
 	// Core tool implementations (original 6)
-	QJsonObject toolListChats(const QJsonObject &args);
-	QJsonObject toolGetChatInfo(const QJsonObject &args);
 	QJsonObject toolCreateChannel(const QJsonObject &args);
 	QJsonObject toolDeleteChannel(const QJsonObject &args);
 	QJsonObject toolSetChannelUsername(const QJsonObject &args);
 	QJsonObject toolCheckChannelUsername(const QJsonObject &args);
-	QJsonObject toolReadMessages(const QJsonObject &args);
 	QJsonObject toolGetChatHistory(const QJsonObject &args);
 	QJsonObject toolDownloadMedia(const QJsonObject &args);
 	QJsonObject toolGetFullUser(const QJsonObject &args);
@@ -207,44 +199,15 @@ private:
 	QJsonObject toolGetUnreadMentions(const QJsonObject &args);
 	QJsonObject toolGetUnreadReactions(const QJsonObject &args);
 	QJsonObject toolSendRichMessage(const QJsonObject &args);
-	QJsonObject toolSearchMessages(const QJsonObject &args);
 	QJsonObject toolGetUserInfo(const QJsonObject &args);
 
-	// Archive tools (ephemeral capture included)
-	QJsonObject toolArchiveChat(const QJsonObject &args);
-	QJsonObject toolGetMessageHistory(const QJsonObject &args);
-	QJsonObject toolGetRetentionStats(const QJsonObject &args);
-	QJsonObject toolListMessageHistory(const QJsonObject &args);
-	QJsonObject toolListArchivedChats(const QJsonObject &args);
-	QJsonObject toolGetArchiveStats(const QJsonObject &args);
-	QJsonObject toolConfigureEphemeralCapture(const QJsonObject &args);
-	QJsonObject toolGetEphemeralStats(const QJsonObject &args);
-	QJsonObject toolGetEphemeralMessages(const QJsonObject &args);
+	// Welcome messages, admin rights and web pages
 	QJsonObject toolGetWelcomeMessages(const QJsonObject &args);
 	QJsonObject toolDeleteWelcomeMessage(const QJsonObject &args);
 	QJsonObject toolDeleteAllWelcomeMessages(const QJsonObject &args);
 	QJsonObject toolSetAdminRights(const QJsonObject &args);
 	QJsonObject toolGetWebPage(const QJsonObject &args);
 	QJsonObject toolGetChannelFull(const QJsonObject &args);
-	QJsonObject toolSearchArchive(const QJsonObject &args);
-	QJsonObject toolPurgeArchive(const QJsonObject &args);
-
-	// Analytics tools (8 tools)
-	QJsonObject toolGetMessageStats(const QJsonObject &args);
-	QJsonObject toolGetUserActivity(const QJsonObject &args);
-	QJsonObject toolGetChatActivity(const QJsonObject &args);
-	QJsonObject toolGetTimeSeries(const QJsonObject &args);
-	QJsonObject toolGetTopUsers(const QJsonObject &args);
-	QJsonObject toolGetTopWords(const QJsonObject &args);
-	QJsonObject toolExportAnalytics(const QJsonObject &args);
-	QJsonObject toolGetTrends(const QJsonObject &args);
-
-	// Semantic search tools (5 tools)
-	QJsonObject toolSemanticSearch(const QJsonObject &args);
-	QJsonObject toolIndexMessages(const QJsonObject &args);
-	QJsonObject toolDetectTopics(const QJsonObject &args);
-	QJsonObject toolClassifyIntent(const QJsonObject &args);
-	QJsonObject toolExtractEntities(const QJsonObject &args);
 
 	// Message operations (6 tools)
 	QJsonObject toolEditMessage(const QJsonObject &args);
@@ -271,7 +234,6 @@ private:
 	QJsonObject toolUpdateScheduled(const QJsonObject &args);
 
 	// System tools (4 tools)
-	QJsonObject toolGetCacheStats(const QJsonObject &args);
 	QJsonObject toolGetServerInfo(const QJsonObject &args);
 	QJsonObject toolGetAuditLog(const QJsonObject &args);
 	QJsonObject toolHealthCheck(const QJsonObject &args);
@@ -351,14 +313,6 @@ private:
 		int limit);
 
 	// Bot framework tools (8 tools)
-	QJsonObject toolListBots(const QJsonObject &args);
-	QJsonObject toolGetBotInfo(const QJsonObject &args);
-	QJsonObject toolStartBot(const QJsonObject &args);
-	QJsonObject toolStopBot(const QJsonObject &args);
-	QJsonObject toolConfigureBot(const QJsonObject &args);
-	QJsonObject toolGetBotStats(const QJsonObject &args);
-	QJsonObject toolSendBotCommand(const QJsonObject &args);
-	QJsonObject toolGetBotSuggestions(const QJsonObject &args);
 
 	// Profile settings tools (5 tools)
 	QJsonObject toolGetProfileSettings(const QJsonObject &args);
@@ -753,11 +707,7 @@ private:
 	QJsonObject toolGetPortfolioHistory(const QJsonObject &args);
 	QJsonObject toolGetPortfolioValue(const QJsonObject &args);
 	QJsonObject toolSetPriceAlert(const QJsonObject &args);
-	QJsonObject toolListAchievements(const QJsonObject &args);
-	QJsonObject toolGetAchievementProgress(const QJsonObject &args);
-	QJsonObject toolClaimAchievementReward(const QJsonObject &args);
 	QJsonObject toolGetLeaderboard(const QJsonObject &args);
-	QJsonObject toolShareAchievement(const QJsonObject &args);
 	QJsonObject toolGetAchievementSuggestions(const QJsonObject &args);
 	QJsonObject toolCreateExclusiveContent(const QJsonObject &args);
 	QJsonObject toolSetSubscriberTiers(const QJsonObject &args);
@@ -1001,10 +951,6 @@ private:
 
 	// Feature components (owned)
 	QSqlDatabase _db;
-	std::unique_ptr<ChatArchiver> _archiver;
-	std::unique_ptr<EphemeralArchiver> _ephemeralArchiver;
-	std::unique_ptr<Analytics> _analytics;
-	std::unique_ptr<SemanticSearch> _semanticSearch;
 	std::unique_ptr<BatchOperations> _batchOps;
 	std::unique_ptr<MessageScheduler> _scheduler;
 	std::unique_ptr<AuditLogger> _auditLogger;
@@ -1014,7 +960,6 @@ private:
 	std::unique_ptr<LocalLLM> _localLLM;
 	base::flat_set<PeerId> _chatbotInFlight;
 	std::unique_ptr<VideoGenerator> _videoGenerator;
-	std::unique_ptr<BotManager> _botManager;
 	std::unique_ptr<CacheManager> _cache;
 
 	// State

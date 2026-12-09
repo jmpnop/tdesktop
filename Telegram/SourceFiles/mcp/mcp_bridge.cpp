@@ -408,12 +408,6 @@ QJsonObject Bridge::handleCommand(const QJsonObject &request, QLocalSocket *sock
 		return QJsonObject();
 	} else if (method == "ping") {
 		result = handlePing(params);
-	} else if (method == "get_messages") {
-		result = handleGetMessages(params);
-	} else if (method == "search_local") {
-		result = handleSearchLocal(params);
-	} else if (method == "get_dialogs") {
-		result = handleGetDialogs(params);
 	} else if (method == "tools/list") {
 		// MCP protocol method: list available tools
 		if (_mcpServer) {
@@ -482,76 +476,10 @@ QJsonObject Bridge::handlePing(const QJsonObject &params) {
 	QJsonArray features;
 	features.append(QStringLiteral("local_database"));
 	features.append(QStringLiteral("voice_transcription"));
-	features.append(QStringLiteral("semantic_search"));
 	features.append(QStringLiteral("media_processing"));
 	result["features"] = features;
 
 	return result;
-}
-
-QJsonObject Bridge::handleGetMessages(const QJsonObject &params) {
-	if (!_mcpServer) {
-		QJsonObject error;
-		error["error"] = QStringLiteral("MCP server not connected");
-		return error;
-	}
-
-	qint64 chatId = params["chat_id"].toVariant().toLongLong();
-	int limit = params["limit"].toInt(50);
-
-	qDebug() << "MCP Bridge: get_messages (delegating to MCP server)"
-		<< "chat_id=" << chatId
-		<< "limit=" << limit;
-
-	// Delegate to MCP server's read_messages tool
-	QJsonObject args;
-	args["chat_id"] = chatId;
-	args["limit"] = limit;
-
-	return _mcpServer->toolReadMessages(args);
-}
-
-QJsonObject Bridge::handleSearchLocal(const QJsonObject &params) {
-	if (!_mcpServer) {
-		QJsonObject error;
-		error["error"] = QStringLiteral("MCP server not connected");
-		return error;
-	}
-
-	QString query = params["query"].toString();
-	qint64 chatId = params["chat_id"].toVariant().toLongLong();
-	int limit = params["limit"].toInt(50);
-
-	qDebug() << "MCP Bridge: search_local (delegating to MCP server)"
-		<< "query=" << query
-		<< "chat_id=" << chatId
-		<< "limit=" << limit;
-
-	// Delegate to MCP server's search_messages tool
-	QJsonObject args;
-	args["query"] = query;
-	if (chatId != 0) {
-		args["chat_id"] = chatId;
-	}
-	args["limit"] = limit;
-
-	return _mcpServer->toolSearchMessages(args);
-}
-
-QJsonObject Bridge::handleGetDialogs(const QJsonObject &params) {
-	if (!_mcpServer) {
-		QJsonObject error;
-		error["error"] = QStringLiteral("MCP server not connected");
-		return error;
-	}
-
-	Q_UNUSED(params);
-	qDebug() << "MCP Bridge: get_dialogs (delegating to MCP server)";
-
-	// Delegate to MCP server's list_chats tool
-	QJsonObject args;  // list_chats doesn't need parameters
-
-	return _mcpServer->toolListChats(args);
 }
 
 } // namespace MCP

@@ -7,9 +7,6 @@
 #pragma once
 
 #include "mcp_server.h"
-#include "chat_archiver.h"
-#include "analytics.h"
-#include "semantic_search.h"
 #include "batch_operations.h"
 #include "message_scheduler.h"
 #include "audit_logger.h"
@@ -18,8 +15,6 @@
 #include "text_to_speech.h"
 #include "local_llm.h"
 #include "video_generator.h"
-#include "bot_manager.h"
-#include "context_assistant_bot.h"
 #include "cache_manager.h"
 
 #include <QtCore/QTimer>

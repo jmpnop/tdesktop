@@ -165,26 +165,8 @@ void Server::initializeCapabilities() {
 // registerTools() moved to mcp_tool_registry.cpp
 
 void Server::registerResources() {
-	_resources = {
-		Resource{
-			"telegram://chats",
-			"All Chats",
-			"List of all Telegram chats",
-			"application/json"
-		},
-		Resource{
-			"telegram://messages/{chat_id}",
-			"Chat Messages",
-			"Messages from a specific chat",
-			"application/json"
-		},
-		Resource{
-			"telegram://archive/stats",
-			"Archive Statistics",
-			"Statistics about archived data",
-			"application/json"
-		},
-	};
+	// No resources: the archive-backed ones moved to TeleBox.
+	_resources = {};
 }
 
 void Server::registerPrompts() {
@@ -358,9 +340,6 @@ void Server::stop() {
 		_auditLogger->logSystemEvent("server_stop", "MCP Server stopping");
 	}
 
-	// Shutdown bot manager first (it holds raw pointers to other components)
-	_botManager.reset();
-
 	// Reset all session-dependent components BEFORE closing the DB,
 	// since their destructors may access _db.
 	_videoGenerator.reset();
@@ -369,18 +348,6 @@ void Server::stop() {
 	_voiceTranscription.reset();
 	_cache.reset();
 
-	if (_archiver) {
-		_archiver->stop();
-		_archiver.reset();
-	}
-
-	if (_ephemeralArchiver) {
-		_ephemeralArchiver->stop();
-		_ephemeralArchiver.reset();
-	}
-
-	_analytics.reset();
-	_semanticSearch.reset();
 	_batchOps.reset();
 
 	if (_scheduler) {
@@ -422,7 +389,6 @@ void Server::clearSession() {
 	fflush(stderr);
 
 	// Tear down session-dependent components
-	_botManager.reset();
 	_videoGenerator.reset();
 	_textToSpeech.reset();
 	_localLLM.reset();
@@ -433,19 +399,6 @@ void Server::clearSession() {
 		_scheduler.reset();
 	}
 	_batchOps.reset();
-	_semanticSearch.reset();
-	_analytics.reset();
-
-	if (_ephemeralArchiver) {
-		_ephemeralArchiver->stop();
-		_ephemeralArchiver.reset();
-	}
-
-	if (_archiver) {
-		_archiver->stop();
-		_archiver.reset();
-	}
-
 	_cache.reset();
 
 	_sessionLifetime.destroy();
@@ -500,43 +453,6 @@ void Server::initializeSessionComponents() {
 	_cache->setDefaultTTL(300);  // 5 minutes TTL
 	fprintf(stderr, "[MCP] CacheManager initialized (50MB, 300s TTL)\n");
 	fflush(stderr);
-
-	// ChatArchiver - requires database
-	_archiver.reset(new ChatArchiver(this));
-	if (!_archiver->start(_databasePath)) {
-		qWarning() << "MCP: Failed to start ChatArchiver";
-		fprintf(stderr, "[MCP] WARNING: ChatArchiver failed to start\n");
-		fflush(stderr);
-		// Don't return - continue with other components
-	} else {
-		// Without this the archiver runs but holds no session, so
-		// archive_chat and archive_all_chats fail while isRunning() is true.
-		_archiver->setSession(_session ? &_session->data() : nullptr);
-		fprintf(stderr, "[MCP] ChatArchiver initialized\n");
-		fflush(stderr);
-	}
-
-	// EphemeralArchiver - depends on ChatArchiver
-	if (_archiver) {
-		_ephemeralArchiver.reset(new EphemeralArchiver(this));
-		_ephemeralArchiver->start(_archiver.get());
-		fprintf(stderr, "[MCP] EphemeralArchiver initialized\n");
-		fflush(stderr);
-	}
-
-	// Analytics - requires session data
-	_analytics.reset(new Analytics(this));
-	_analytics->start(&_session->data(), _archiver.get());
-	fprintf(stderr, "[MCP] Analytics initialized\n");
-	fflush(stderr);
-
-	// SemanticSearch - depends on ChatArchiver
-	if (_archiver) {
-		_semanticSearch.reset(new SemanticSearch(_archiver.get(), this));
-		_semanticSearch->initialize();
-		fprintf(stderr, "[MCP] SemanticSearch initialized\n");
-		fflush(stderr);
-	}
 
 	// BatchOperations - requires session
 	_batchOps.reset(new BatchOperations(this));
@@ -600,83 +516,6 @@ void Server::initializeSessionComponents() {
 		fflush(stderr);
 	}
 
-	// BotManager - depends on all other components
-	if (_archiver && _analytics && _semanticSearch && _scheduler && _auditLogger && _rbac) {
-		_botManager.reset(new BotManager(this));
-		_botManager->initialize(
-			_archiver.get(),
-			_analytics.get(),
-			_semanticSearch.get(),
-			_scheduler.get(),
-			_auditLogger.get(),
-			_rbac.get()
-		);
-
-		// Load and register built-in bots
-		_botManager->discoverBots();
-
-		// Register and start the Context Assistant Bot (example)
-		auto *contextBot = new ContextAssistantBot(_botManager.get());
-		_botManager->registerBot(contextBot);
-		_botManager->startBot("context_assistant");
-
-		fprintf(stderr, "[MCP] BotManager initialized and bots started\n");
-		fflush(stderr);
-	}
-
-	// Wire BotManager to receive new message events from the session.
-	// Tied to _sessionLifetime, which clearSession() destroys.
-	if (_botManager && _botManager->isEventDispatchEnabled()) {
-		_session->data().newItemAdded(
-		) | rpl::on_next([this](not_null<HistoryItem*> item) {
-			if (!_botManager || !_botManager->isEventDispatchEnabled()) {
-				return;
-			}
-			Message msg;
-			msg.id = item->id.bare;
-			msg.chatId = item->history()->peer->id.value;
-			msg.text = item->originalText().text;
-			msg.timestamp = item->date();
-			auto from = item->from();
-			if (from) {
-				msg.userId = from->id.value;
-				msg.username = from->name();
-			}
-			msg.messageType = "text";
-			msg.reactionCount = 0;
-			msg.isThreadStart = false;
-			msg.threadReplyCount = 0;
-			_botManager->dispatchMessage(msg);
-		}, _sessionLifetime);
-		fprintf(stderr, "[MCP] BotManager wired to session newItemAdded events\n");
-		fflush(stderr);
-	}
-
-	// Git-style retention: append an immutable version on every edit, and
-	// preserve a message's content at the moment it is deleted. itemRemoved()
-	// fires while the item is still readable, so the deleted text is captured.
-	// Tied to _sessionLifetime, which clearSession() destroys.
-	if (_archiver) {
-		_session->changes().messageUpdates(
-			Data::MessageUpdate::Flag::Edited
-		) | rpl::on_next([this](const Data::MessageUpdate &update) {
-			if (_archiver) {
-				_archiver->recordEdit(update.item);
-			}
-		}, _sessionLifetime);
-
-		_session->data().itemRemoved(
-		) | rpl::on_next([this](not_null<const HistoryItem*> item) {
-			if (_archiver) {
-				_archiver->recordDeletion(
-					item->history()->peer->id.value,
-					item->id.bare,
-					item->originalText().text);
-			}
-		}, _sessionLifetime);
-		fprintf(stderr, "[MCP] Archiver wired to edit/delete retention\n");
-		fflush(stderr);
-	}
 
 	if (_auditLogger) {
 		_auditLogger->logSystemEvent("session_connected", "MCP Server session-dependent components initialized successfully");
@@ -1068,8 +907,6 @@ QJsonObject Server::extractMessageJson(HistoryItem *item) {
 
 void Server::initializeToolHandlers() {
 	// CORE TOOLS
-	_toolHandlers["list_chats"] = [this](const QJsonObject &args) { return toolListChats(args); };
-	_toolHandlers["get_chat_info"] = [this](const QJsonObject &args) { return toolGetChatInfo(args); };
 	_toolHandlers["get_welcome_messages"] = [this](const QJsonObject &args) { return toolGetWelcomeMessages(args); };
 	_toolHandlers["delete_welcome_message"] = [this](const QJsonObject &args) { return toolDeleteWelcomeMessage(args); };
 	_toolHandlers["delete_all_welcome_messages"] = [this](const QJsonObject &args) { return toolDeleteAllWelcomeMessages(args); };
@@ -1080,7 +917,6 @@ void Server::initializeToolHandlers() {
 	_toolHandlers["delete_channel"] = [this](const QJsonObject &args) { return toolDeleteChannel(args); };
 	_toolHandlers["set_channel_username"] = [this](const QJsonObject &args) { return toolSetChannelUsername(args); };
 	_toolHandlers["check_channel_username"] = [this](const QJsonObject &args) { return toolCheckChannelUsername(args); };
-	_toolHandlers["read_messages"] = [this](const QJsonObject &args) { return toolReadMessages(args); };
 	_toolHandlers["get_chat_history"] = [this](const QJsonObject &args) { return toolGetChatHistory(args); };
 	_toolHandlers["download_media"] = [this](const QJsonObject &args) { return toolDownloadMedia(args); };
 	_toolHandlers["get_full_user"] = [this](const QJsonObject &args) { return toolGetFullUser(args); };
@@ -1126,42 +962,16 @@ void Server::initializeToolHandlers() {
 	_toolHandlers["get_unread_mentions"] = [this](const QJsonObject &args) { return toolGetUnreadMentions(args); };
 	_toolHandlers["get_unread_reactions"] = [this](const QJsonObject &args) { return toolGetUnreadReactions(args); };
 	_toolHandlers["send_rich_message"] = [this](const QJsonObject &args) { return toolSendRichMessage(args); };
-	_toolHandlers["search_messages"] = [this](const QJsonObject &args) { return toolSearchMessages(args); };
 	_toolHandlers["get_user_info"] = [this](const QJsonObject &args) { return toolGetUserInfo(args); };
 
 	// ARCHIVE TOOLS
-	_toolHandlers["archive_chat"] = [this](const QJsonObject &args) { return toolArchiveChat(args); };
-	_toolHandlers["get_message_history"] = [this](const QJsonObject &args) { return toolGetMessageHistory(args); };
-	_toolHandlers["get_retention_stats"] = [this](const QJsonObject &args) { return toolGetRetentionStats(args); };
-	_toolHandlers["list_message_history"] = [this](const QJsonObject &args) { return toolListMessageHistory(args); };
-	_toolHandlers["list_archived_chats"] = [this](const QJsonObject &args) { return toolListArchivedChats(args); };
-	_toolHandlers["get_archive_stats"] = [this](const QJsonObject &args) { return toolGetArchiveStats(args); };
-	_toolHandlers["configure_ephemeral_capture"] = [this](const QJsonObject &args) { return toolConfigureEphemeralCapture(args); };
-	_toolHandlers["get_ephemeral_stats"] = [this](const QJsonObject &args) { return toolGetEphemeralStats(args); };
-	_toolHandlers["get_ephemeral_messages"] = [this](const QJsonObject &args) { return toolGetEphemeralMessages(args); };
-	_toolHandlers["search_archive"] = [this](const QJsonObject &args) { return toolSearchArchive(args); };
-	_toolHandlers["purge_archive"] = [this](const QJsonObject &args) { return toolPurgeArchive(args); };
 
 	// Deleted channel listing
 	_toolHandlers["list_deleted_channels"] = [this](const QJsonObject &args) { return toolListDeletedChannels(args); };
 
 	// ANALYTICS TOOLS
-	_toolHandlers["get_message_stats"] = [this](const QJsonObject &args) { return toolGetMessageStats(args); };
-	_toolHandlers["get_user_activity"] = [this](const QJsonObject &args) { return toolGetUserActivity(args); };
-	_toolHandlers["get_chat_activity"] = [this](const QJsonObject &args) { return toolGetChatActivity(args); };
-	_toolHandlers["get_time_series"] = [this](const QJsonObject &args) { return toolGetTimeSeries(args); };
-	_toolHandlers["get_top_users"] = [this](const QJsonObject &args) { return toolGetTopUsers(args); };
-	_toolHandlers["get_top_words"] = [this](const QJsonObject &args) { return toolGetTopWords(args); };
-	_toolHandlers["export_analytics"] = [this](const QJsonObject &args) { return toolExportAnalytics(args); };
-	_toolHandlers["get_trends"] = [this](const QJsonObject &args) { return toolGetTrends(args); };
 
 	// SEMANTIC SEARCH TOOLS
-	_toolHandlers["semantic_search"] = [this](const QJsonObject &args) { return toolSemanticSearch(args); };
-	_toolHandlers["index_messages"] = [this](const QJsonObject &args) { return toolIndexMessages(args); };
-	_toolHandlers["semantic_index_messages"] = [this](const QJsonObject &args) { return toolIndexMessages(args); }; // alias
-	_toolHandlers["detect_topics"] = [this](const QJsonObject &args) { return toolDetectTopics(args); };
-	_toolHandlers["classify_intent"] = [this](const QJsonObject &args) { return toolClassifyIntent(args); };
-	_toolHandlers["extract_entities"] = [this](const QJsonObject &args) { return toolExtractEntities(args); };
 
 	// MESSAGE OPERATIONS
 	_toolHandlers["edit_message"] = [this](const QJsonObject &args) { return toolEditMessage(args); };
@@ -1188,7 +998,6 @@ void Server::initializeToolHandlers() {
 	_toolHandlers["update_scheduled"] = [this](const QJsonObject &args) { return toolUpdateScheduled(args); };
 
 	// SYSTEM TOOLS
-	_toolHandlers["get_cache_stats"] = [this](const QJsonObject &args) { return toolGetCacheStats(args); };
 	_toolHandlers["get_server_info"] = [this](const QJsonObject &args) { return toolGetServerInfo(args); };
 	_toolHandlers["get_audit_log"] = [this](const QJsonObject &args) { return toolGetAuditLog(args); };
 	_toolHandlers["health_check"] = [this](const QJsonObject &args) { return toolHealthCheck(args); };
@@ -1250,14 +1059,6 @@ void Server::initializeToolHandlers() {
 	_toolHandlers["get_transcription"] = [this](const QJsonObject &args) { return toolGetTranscription(args); };
 
 	// BOT FRAMEWORK TOOLS
-	_toolHandlers["list_bots"] = [this](const QJsonObject &args) { return toolListBots(args); };
-	_toolHandlers["get_bot_info"] = [this](const QJsonObject &args) { return toolGetBotInfo(args); };
-	_toolHandlers["start_bot"] = [this](const QJsonObject &args) { return toolStartBot(args); };
-	_toolHandlers["stop_bot"] = [this](const QJsonObject &args) { return toolStopBot(args); };
-	_toolHandlers["configure_bot"] = [this](const QJsonObject &args) { return toolConfigureBot(args); };
-	_toolHandlers["get_bot_stats"] = [this](const QJsonObject &args) { return toolGetBotStats(args); };
-	_toolHandlers["send_bot_command"] = [this](const QJsonObject &args) { return toolSendBotCommand(args); };
-	_toolHandlers["get_bot_suggestions"] = [this](const QJsonObject &args) { return toolGetBotSuggestions(args); };
 
 	// PROFILE SETTINGS TOOLS
 	_toolHandlers["get_profile_settings"] = [this](const QJsonObject &args) { return toolGetProfileSettings(args); };
@@ -1611,11 +1412,7 @@ void Server::initializeToolHandlers() {
 	_toolHandlers["get_portfolio_history"] = [this](const QJsonObject &args) { return toolGetPortfolioHistory(args); };
 	_toolHandlers["get_portfolio_value"] = [this](const QJsonObject &args) { return toolGetPortfolioValue(args); };
 	_toolHandlers["set_price_alert"] = [this](const QJsonObject &args) { return toolSetPriceAlert(args); };
-	_toolHandlers["list_achievements"] = [this](const QJsonObject &args) { return toolListAchievements(args); };
-	_toolHandlers["get_achievement_progress"] = [this](const QJsonObject &args) { return toolGetAchievementProgress(args); };
-	_toolHandlers["claim_achievement_reward"] = [this](const QJsonObject &args) { return toolClaimAchievementReward(args); };
 	_toolHandlers["get_leaderboard"] = [this](const QJsonObject &args) { return toolGetLeaderboard(args); };
-	_toolHandlers["share_achievement"] = [this](const QJsonObject &args) { return toolShareAchievement(args); };
 	_toolHandlers["get_achievement_suggestions"] = [this](const QJsonObject &args) { return toolGetAchievementSuggestions(args); };
 	_toolHandlers["create_exclusive_content"] = [this](const QJsonObject &args) { return toolCreateExclusiveContent(args); };
 	_toolHandlers["set_subscriber_tiers"] = [this](const QJsonObject &args) { return toolSetSubscriberTiers(args); };
@@ -1650,16 +1447,12 @@ void Server::initializeToolHandlers() {
 
 
 // Tool implementations split into modular files:
-// mcp_core_tools.cpp        - Core messaging (list_chats, send_message, etc.)
-// mcp_archive_tools.cpp     - Archive & export tools
-// mcp_analytics_tools.cpp   - Analytics tools
-// mcp_search_tools.cpp      - Semantic search tools
+// mcp_core_tools.cpp        - Core messaging (send_message, etc.)
 // mcp_message_ops.cpp       - Message operations (edit, delete, forward, etc.)
 // mcp_batch_tools.cpp       - Batch operations
 // mcp_scheduler_tools.cpp   - Scheduler tools
 // mcp_system_tools.cpp      - System & voice tools
 // mcp_resource_handlers.cpp - Resource/prompt/response handlers
-// mcp_bot_tools.cpp         - Bot framework & ephemeral capture
 // mcp_premium_tools.cpp     - Premium equivalent features
 // mcp_business_tools.cpp    - Business equivalent features
 // mcp_wallet_tools.cpp      - Wallet features

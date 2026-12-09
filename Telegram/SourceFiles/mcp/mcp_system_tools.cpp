@@ -9,47 +9,6 @@
 namespace MCP {
 // ===== SYSTEM TOOL IMPLEMENTATIONS =====
 
-QJsonObject Server::toolGetCacheStats(const QJsonObject &args) {
-	Q_UNUSED(args);
-
-	QJsonObject result;
-
-	// Get database file size
-	QFileInfo dbInfo(_databasePath);
-	qint64 dbSize = dbInfo.exists() ? dbInfo.size() : 0;
-
-	// Count messages from local DB
-	QSqlQuery msgQuery(_db);
-	int totalMessages = 0;
-	int totalChats = 0;
-	if (msgQuery.exec("SELECT COUNT(*) FROM message_tags")) {
-		if (msgQuery.next()) totalMessages = msgQuery.value(0).toInt();
-	}
-
-	// Count unique chats from various tables
-	QSqlQuery chatQuery(_db);
-	if (chatQuery.exec("SELECT COUNT(DISTINCT chat_id) FROM message_tags")) {
-		if (chatQuery.next()) totalChats = chatQuery.value(0).toInt();
-	}
-
-	// Get archiver stats if available
-	if (_archiver) {
-		QJsonArray archivedChats = _archiver->listArchivedChats();
-		if (archivedChats.size() > totalChats) {
-			totalChats = archivedChats.size();
-		}
-	}
-
-	result["total_messages_tracked"] = totalMessages;
-	result["total_chats_tracked"] = totalChats;
-	result["database_size_bytes"] = dbSize;
-	result["database_path"] = _databasePath;
-	result["indexed_messages"] = _semanticSearch ? _semanticSearch->getIndexedMessageCount() : 0;
-	result["archiver_active"] = (_archiver != nullptr);
-
-	return result;
-}
-
 QJsonObject Server::toolGetServerInfo(const QJsonObject &args) {
 	Q_UNUSED(args);
 
@@ -112,7 +71,6 @@ QJsonObject Server::toolHealthCheck(const QJsonObject &args) {
 	QJsonObject result;
 	result["status"] = "healthy";
 	result["database_connected"] = _db.isOpen();
-	result["archiver_running"] = (_archiver != nullptr);
 	result["scheduler_running"] = (_scheduler != nullptr);
 	result["uptime_seconds"] = _startTime.secsTo(QDateTime::currentDateTime());
 

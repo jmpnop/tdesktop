@@ -19,16 +19,11 @@ RBAC::RBAC(QObject *parent)
 	: QObject(parent) {
 
 	// Initialize default tool permissions
-	registerToolPermissions("read_messages", {Permission::ReadMessages});
 	registerToolPermissions("send_message", {Permission::WriteMessages});
 	registerToolPermissions("delete_message", {Permission::DeleteMessages});
 	registerToolPermissions("edit_message", {Permission::EditMessages});
 	registerToolPermissions("forward_message", {Permission::ForwardMessages});
 	registerToolPermissions("pin_message", {Permission::PinMessages});
-	registerToolPermissions("list_chats", {Permission::ReadChats});
-	registerToolPermissions("get_chat_info", {Permission::ReadChats});
-	registerToolPermissions("archive_chat", {Permission::WriteArchive});
-	registerToolPermissions("get_analytics", {Permission::ReadAnalytics});
 	registerToolPermissions("schedule_message", {Permission::ManageScheduler});
 	registerToolPermissions("get_audit_log", {Permission::ViewAuditLog});
 	registerToolPermissions("manage_api_keys", {Permission::ManageAPIKeys});

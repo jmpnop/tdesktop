@@ -1743,30 +1743,15 @@ PRIVATE
     main/session/send_as_peers.h
     main/session/session_show.cpp
     main/session/session_show.h
-    mcp/analytics.cpp
-    mcp/analytics.h
     mcp/audit_logger.cpp
     mcp/audit_logger.h
     mcp/batch_operations.cpp
     mcp/batch_operations.h
-    mcp/bot_base.cpp
-    mcp/bot_base.h
-    mcp/bot_command_handler.cpp
-    mcp/bot_command_handler.h
-    mcp/bot_manager.cpp
-    mcp/bot_manager.h
     mcp/cache_manager.cpp
     mcp/cache_manager.h
-    mcp/chat_archiver.cpp
-    mcp/chat_archiver.h
-    mcp/context_assistant_bot.cpp
-    mcp/context_assistant_bot.h
     mcp/local_llm.cpp
     mcp/local_llm.h
-    mcp/mcp_analytics_tools.cpp
-    mcp/mcp_archive_tools.cpp
     mcp/mcp_batch_tools.cpp
-    mcp/mcp_bot_tools.cpp
     mcp/mcp_bridge.cpp
     mcp/mcp_bridge.h
     mcp/mcp_host_api.cpp
@@ -1788,7 +1773,6 @@ PRIVATE
     mcp/mcp_resource_handlers.cpp
     mcp/mcp_rich_message_tools.cpp
     mcp/mcp_scheduler_tools.cpp
-    mcp/mcp_search_tools.cpp
     mcp/mcp_server.h
     mcp/mcp_server_complete.cpp
     mcp/mcp_server_includes.h
@@ -1808,8 +1792,6 @@ PRIVATE
     mcp/message_scheduler.h
     mcp/rbac.cpp
     mcp/rbac.h
-    mcp/semantic_search.cpp
-    mcp/semantic_search.h
     mcp/text_to_speech.cpp
     mcp/text_to_speech.h
     mcp/video_generator.cpp

@@ -26,63 +26,8 @@ QJsonObject Server::handleListResources(const QJsonObject &params) {
 }
 
 QJsonObject Server::handleReadResource(const QJsonObject &params) {
-	QString uri = params["uri"].toString();
-
 	QJsonObject result;
-
-	if (uri == "telegram://chats") {
-		QJsonArray chats;
-		if (_archiver) {
-			chats = _archiver->listArchivedChats();
-		}
-
-		QJsonObject dataObj;
-		dataObj["chats"] = chats;
-
-		QJsonObject contentObj;
-		contentObj["uri"] = uri;
-		contentObj["mimeType"] = "application/json";
-		contentObj["text"] = QString::fromUtf8(QJsonDocument(dataObj).toJson(QJsonDocument::Compact));
-
-		QJsonArray contents;
-		contents.append(contentObj);
-		result["contents"] = contents;
-	} else if (uri.startsWith("telegram://messages/")) {
-		QString chatIdStr = uri.mid(QString("telegram://messages/").length());
-		qint64 chatId = chatIdStr.toLongLong();
-
-		QJsonArray messages;
-		if (_archiver) {
-			messages = _archiver->getMessages(chatId, 50, 0);
-		}
-
-		QJsonObject dataObj;
-		dataObj["messages"] = messages;
-
-		QJsonObject contentObj;
-		contentObj["uri"] = uri;
-		contentObj["mimeType"] = "application/json";
-		contentObj["text"] = QString::fromUtf8(QJsonDocument(dataObj).toJson(QJsonDocument::Compact));
-
-		QJsonArray contents;
-		contents.append(contentObj);
-		result["contents"] = contents;
-	} else if (uri == "telegram://archive/stats") {
-		// Get real stats from toolGetCacheStats
-		QJsonObject statsObj = toolGetCacheStats(QJsonObject());
-
-		QJsonObject contentObj;
-		contentObj["uri"] = uri;
-		contentObj["mimeType"] = "application/json";
-		contentObj["text"] = QString::fromUtf8(QJsonDocument(statsObj).toJson(QJsonDocument::Compact));
-
-		QJsonArray contents;
-		contents.append(contentObj);
-		result["contents"] = contents;
-	} else {
-		result["error"] = "Unknown resource URI: " + uri;
-	}
-
+	result["error"] = "Unknown resource URI: " + params["uri"].toString();
 	return result;
 }
 
