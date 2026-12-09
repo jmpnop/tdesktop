@@ -12,8 +12,12 @@
 #include "api/api_updates.h"
 #include "apiwrap.h"
 #include "core/application.h"
+#include "data/data_channel.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
+#include "history/history.h"
+#include "history/history_item.h"
+#include "history/view/history_view_element.h"
 #include "main/main_account.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
@@ -28,6 +32,7 @@
 #include <QtCore/QUuid>
 
 #include <cstring>
+#include <limits>
 
 namespace MCP {
 namespace {
@@ -74,6 +79,121 @@ using namespace Host;
 	}
 	return rows;
 }
+
+[[nodiscard]] uint64 JsonId(const QJsonValue &value) {
+	return value.isString()
+		? value.toString().toULongLong()
+		: quint64(value.toVariant().toLongLong());
+}
+
+// The peer an InputPeer or InputChannel names, or 0.
+[[nodiscard]] PeerId InputPeerId(
+		not_null<Main::Session*> session,
+		const QJsonObject &input) {
+	if (input["_"].toString() == u"inputPeerSelf"_q) {
+		return session->userPeerId();
+	} else if (input.contains(u"channel_id"_q)) {
+		return peerFromChannel(ChannelId(JsonId(input["channel_id"])));
+	} else if (input.contains(u"chat_id"_q)) {
+		return peerFromChat(ChatId(JsonId(input["chat_id"])));
+	} else if (input.contains(u"user_id"_q)) {
+		return peerFromUser(UserId(JsonId(input["user_id"])));
+	}
+	return PeerId();
+}
+
+[[nodiscard]] QVector<MTPint> JsonMessageIds(const QJsonValue &value) {
+	auto result = QVector<MTPint>();
+	for (const auto &id : value.toArray()) {
+		result.push_back(MTP_int(id.toInt()));
+	}
+	return result;
+}
+
+// The deletes whose result is a pts box (messages.affectedMessages or
+// messages.affectedHistory) rather than Updates. Telegram sends no
+// deletion update for the requester's own session, and once the pts is
+// applied the next difference skips it, so the client must remove the
+// messages itself, as its own delete path does.
+[[nodiscard]] bool IsOwnDeletion(const QString &method) {
+	return (method == u"channels.deleteMessages"_q)
+		|| (method == u"messages.deleteMessages"_q)
+		|| (method == u"messages.deleteHistory"_q);
+}
+
+// Removes what a successful IsOwnDeletion() call deleted and applies its
+// pts. Returns the affectedHistory offset: above zero, Telegram wants the
+// same call sent again to delete the rest.
+int ApplyOwnDeletion(
+		not_null<Main::Session*> session,
+		const QString &method,
+		const QJsonObject &params,
+		const mtpBuffer &reply) {
+	const auto removal = Data::ItemRemovalScope(Data::ItemRemovalReason::Own);
+	auto &data = session->data();
+	auto from = reply.constData();
+	const auto till = from + reply.size();
+	if (method == u"messages.deleteHistory"_q) {
+		auto affected = MTPmessages_AffectedHistory();
+		if (!affected.read(from, till)) {
+			return 0;
+		}
+		const auto peerId = InputPeerId(session, params["peer"].toObject());
+		const auto history = peerId ? data.historyLoaded(peerId) : nullptr;
+		if (history) {
+			const auto maxId = MsgId(params["max_id"].toInt());
+			const auto minDate = params["min_date"].toInt();
+			const auto maxDate = params.contains(u"max_date"_q)
+				? params["max_date"].toInt()
+				: std::numeric_limits<int>::max();
+			auto ids = QVector<MTPint>();
+			for (const auto &block : history->blocks) {
+				for (const auto &view : block->messages) {
+					const auto item = view->data();
+					if (item->isRegular()
+						&& (!maxId || item->id <= maxId)
+						&& item->date() > minDate
+						&& item->date() < maxDate) {
+						ids.push_back(MTP_int(item->id.bare));
+					}
+				}
+			}
+			if (!ids.isEmpty()) {
+				data.processMessagesDeleted(peerId, ids);
+			}
+		}
+		return session->api().applyAffectedHistory(
+			history ? history->peer.get() : nullptr,
+			affected);
+	}
+	auto affected = MTPmessages_AffectedMessages();
+	if (!affected.read(from, till)) {
+		return 0;
+	}
+	const auto &box = affected.data();
+	const auto ids = JsonMessageIds(params["id"]);
+	if (method == u"channels.deleteMessages"_q) {
+		const auto peerId = InputPeerId(session, params["channel"].toObject());
+		if (peerIsChannel(peerId)) {
+			data.processMessagesDeleted(peerId, ids);
+			if (const auto channel = data.channelLoaded(peerToChannel(peerId))) {
+				channel->ptsUpdateAndApply(box.vpts().v, box.vpts_count().v);
+			}
+		}
+	} else {
+		data.processNonChannelMessagesDeleted(ids);
+		session->updates().updateAndApply(box.vpts().v, box.vpts_count().v);
+	}
+	return 0;
+}
+
+void SendInvoke(
+		not_null<Main::Session*> session,
+		const QString &method,
+		const QJsonObject &callParams,
+		const QByteArray &data,
+		const QString &type,
+		Fn<void(QJsonObject)> reply);
 
 } // namespace
 
@@ -194,19 +314,37 @@ void HostApi::invoke(const QJsonObject &params, Fn<void(QJsonObject)> reply) {
 			.arg(HostTl::kSchemeLayer)));
 		return;
 	}
-	auto call = HostTl::EncodeCall(*function, params["params"].toObject());
+	const auto callParams = params["params"].toObject();
+	auto call = HostTl::EncodeCall(*function, callParams);
 	if (!call.error.isEmpty()) {
 		reply(InvalidParams(u"params."_q + call.error));
 		return;
 	}
-	const auto primes = int(call.data.size() / sizeof(mtpPrime));
+	SendInvoke(
+		session,
+		method,
+		callParams,
+		call.data,
+		call.resultType,
+		std::move(reply));
+}
+
+namespace {
+
+void SendInvoke(
+		not_null<Main::Session*> session,
+		const QString &method,
+		const QJsonObject &callParams,
+		const QByteArray &data,
+		const QString &type,
+		Fn<void(QJsonObject)> reply) {
+	const auto primes = int(data.size() / sizeof(mtpPrime));
 	auto request = MTP::details::SerializedRequest::Prepare(primes);
 	request->resize(request->size() + primes);
 	std::memcpy(
 		request->data() + request->size() - primes,
-		call.data.constData(),
-		call.data.size());
-	const auto type = call.resultType;
+		data.constData(),
+		data.size());
 	auto done = [=](const MTP::Response &response) {
 		const auto bytes = QByteArray(
 			reinterpret_cast<const char*>(response.reply.constData()),
@@ -225,6 +363,16 @@ void HostApi::invoke(const QJsonObject &params, Fn<void(QJsonObject)> reply) {
 			auto from = response.reply.constData();
 			if (updates.read(from, from + response.reply.size())) {
 				session->api().applyUpdates(updates);
+			}
+		} else if (IsOwnDeletion(method)) {
+			const auto offset = ApplyOwnDeletion(
+				session,
+				method,
+				callParams,
+				response.reply);
+			if (offset > 0) {
+				SendInvoke(session, method, callParams, data, type, reply);
+				return true;
 			}
 		}
 		reply(Result(QJsonObject{ { "result", decoded.value } }));
@@ -248,6 +396,8 @@ void HostApi::invoke(const QJsonObject &params, Fn<void(QJsonObject)> reply) {
 		0,
 		0);
 }
+
+} // namespace
 
 void HostApi::dropClient(const void *client) {
 	for (auto i = _subscriptions.begin(); i != _subscriptions.end();) {

@@ -168,7 +168,9 @@ struct ViewRemoval {
 };
 
 // Why the client removes a message, for the itemRemoved() events fired
-// while an ItemRemovalScope is alive. Main thread only; scopes nest.
+// while an ItemRemovalScope is alive. Main thread only; scopes nest and
+// the outermost one names the reason, since its caller knows the intent:
+// a delete this client sent stays Own when the code it runs tags Revoked.
 enum class ItemRemovalReason {
 	Local, // Any removal without a more specific scope.
 	Own, // Deleted in this client.

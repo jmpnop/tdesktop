@@ -322,7 +322,10 @@ void EnumerateStaticMediaPhotos(
 static ItemRemovalReason CurrentRemovalReasonValue = ItemRemovalReason::Local;
 
 ItemRemovalScope::ItemRemovalScope(ItemRemovalReason reason)
-: _was(std::exchange(CurrentRemovalReasonValue, reason)) {
+: _was(CurrentRemovalReasonValue) {
+	if (_was == ItemRemovalReason::Local) {
+		CurrentRemovalReasonValue = reason;
+	}
 }
 
 ItemRemovalScope::~ItemRemovalScope() {
