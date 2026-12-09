@@ -1,3 +1,7 @@
+7.5.1l (09.12.26)
+
+- host.invoke applies the deletes Telegram answers with a pts box (channels.deleteMessages, messages.deleteMessages, messages.deleteHistory): the client removes the messages at once and applies the pts, as its own delete does, and resends deleteHistory while Telegram reports an offset. host.events reports these removals with reason "own"; removal scopes now nest outermost-first.
+
 7.5.1k (09.12.26)
 
 - Deleted-account archiving moved to TeleBox's Archiver plugin. The client no longer carries its six tools (list_deleted_accounts, archive_deleted_accounts, get_deleted_archive_status, pause_deleted_archive, resume_deleted_archive, cancel_deleted_archive) or the archiver behind them. list_deleted_channels stays.
