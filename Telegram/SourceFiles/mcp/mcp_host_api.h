@@ -127,6 +127,9 @@ private:
 	Server *_server = nullptr;
 	std::vector<std::unique_ptr<Download>> _downloads;
 	base::Timer _downloadTimer;
+	// Where host.files.download saved each photo, by account and photo id:
+	// unlike a document, a photo keeps no saved location in the client.
+	base::flat_map<std::pair<QString, uint64>, QString> _savedPhotos;
 	QHash<QString, Subscription> _subscriptions;
 	QString _lastAccount;
 	base::flat_map<PeerId, std::pair<int, int>> _unread;

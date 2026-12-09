@@ -155,6 +155,9 @@ void HostApi::checkDownloads() {
 		} else if (d.photo->loaded()) {
 			state = d.photo->saveToFile(d.path) ? u"done"_q : u"failed"_q;
 			received = total = QFileInfo(d.path).size();
+			if (state == u"done"_q) {
+				_savedPhotos[{ d.account, d.photo->owner()->id }] = d.path;
+			}
 		}
 		if (state != u"running"_q || received != d.reported) {
 			push(QJsonObject{
@@ -185,7 +188,18 @@ QJsonObject HostApi::filesPath(not_null<HistoryItem*> item) const {
 		return InvalidParams(u"msg_id: the message has no file or photo"_q);
 	}
 	const auto document = media->document();
-	const auto path = document ? document->filepath(true) : QString();
+	const auto path = [&] {
+		if (document) {
+			return document->filepath(true);
+		}
+		const auto i = _savedPhotos.find({
+			AccountName(&item->history()->session()),
+			media->photo()->id,
+		});
+		return (i != end(_savedPhotos) && QFileInfo::exists(i->second))
+			? i->second
+			: QString();
+	}();
 	return Result(QJsonObject{
 		{ "path", path.isEmpty()
 			? QJsonValue(QJsonValue::Null)
