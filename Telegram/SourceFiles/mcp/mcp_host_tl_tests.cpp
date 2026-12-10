@@ -342,6 +342,89 @@ void TestJournalTagging() {
 		"only message kinds are journaled");
 }
 
+
+void TestEntitiesRoundTrip() {
+	const auto text = QString::fromUtf8("\xF0\x9F\x98\x80 bold link");
+	const auto entities = MTPVector<MTPMessageEntity>(MTP_vector<MTPMessageEntity>({
+		MTP_messageEntityBold(MTP_int(3), MTP_int(4)),
+		MTP_messageEntityTextUrl(
+			MTP_int(8),
+			MTP_int(4),
+			MTP_string("https://t.me")),
+		MTP_messageEntityCustomEmoji(
+			MTP_int(0),
+			MTP_int(2),
+			MTP_long(5000000000000000001LL)),
+		MTP_messageEntityFormattedDate(
+			MTP_flags(MTPDmessageEntityFormattedDate::Flag::f_short_date),
+			MTP_int(8),
+			MTP_int(4),
+			MTP_int(1796878608)),
+	}));
+	const auto decoded = MCP::HostTl::Decode(
+		Typed(entities),
+		u"Vector<MessageEntity>"_q);
+	Check(decoded.error.isEmpty(), "entities decode");
+	const auto list = decoded.value.toArray();
+	Check(list.size() == 4, "every entity decodes");
+	const auto bold = list.at(0).toObject();
+	Check(bold["_"].toString() == u"messageEntityBold"_q
+		&& bold["offset"].toInt() == 3
+		&& bold["length"].toInt() == 4
+		&& text.mid(3, 4) == u"bold"_q,
+		"offsets count UTF-16 units past an emoji");
+	Check(list.at(2).toObject()["document_id"].toString()
+		== u"5000000000000000001"_q,
+		"custom emoji id reads as a decimal string");
+	Check(list.at(3).toObject()["short_date"].toBool(),
+		"formatted date flags decode");
+
+	const auto function = MCP::HostTl::FindFunction(u"messages.sendMessage"_q);
+	auto params = Json(R"({"peer": {"_": "inputPeerSelf"}, "random_id": "1"})");
+	params["message"] = text;
+	params["entities"] = list;
+	const auto call = MCP::HostTl::EncodeCall(*function, params);
+	using Flag = MTPmessages_SendMessage::Flag;
+	Check(call.error.isEmpty() && call.data == Typed(MTPmessages_SendMessage(
+		MTP_flags(Flag::f_entities),
+		MTP_inputPeerSelf(),
+		MTPInputReplyTo(),
+		MTP_string(text),
+		MTP_long(1),
+		MTPReplyMarkup(),
+		entities,
+		MTPint(),
+		MTPint(),
+		MTPInputPeer(),
+		MTPInputQuickReplyShortcut(),
+		MTPlong(),
+		MTPlong(),
+		MTPSuggestedPost(),
+		MTPInputRichMessage())),
+		"decoded entities encode back to the same bytes");
+}
+
+void TestRichMessage() {
+	const auto rich = MTP_inputRichMessage(
+		MTP_flags(0),
+		MTP_vector<MTPPageBlock>(1, MTP_pageBlockParagraph(
+			MTP_textBold(MTP_textPlain(MTP_string("Hello"))))),
+		MTPVector<MTPInputPhoto>(),
+		MTPVector<MTPInputDocument>(),
+		MTPVector<MTPInputUser>());
+	const auto decoded = MCP::HostTl::Decode(
+		Typed(MTPInputRichMessage(rich)),
+		u"InputRichMessage"_q);
+	Check(decoded.error.isEmpty(), "rich message decodes");
+	const auto object = decoded.value.toObject();
+	const auto block = object["blocks"].toArray().at(0).toObject();
+	Check(object["_"].toString() == u"inputRichMessage"_q
+		&& block["_"].toString() == u"pageBlockParagraph"_q
+		&& block["text"].toObject()["text"].toObject()["text"].toString()
+			== u"Hello"_q,
+		"rich message blocks decode as nested TL JSON");
+}
+
 } // namespace
 
 int main() {
@@ -353,6 +436,8 @@ int main() {
 	TestJournalGaps();
 	TestJournalWrongKey();
 	TestJournalTagging();
+	TestEntitiesRoundTrip();
+	TestRichMessage();
 	std::printf("host tl: %d checks, %d failed\n", Checks, Failures);
 	return Failures ? 1 : 0;
 }

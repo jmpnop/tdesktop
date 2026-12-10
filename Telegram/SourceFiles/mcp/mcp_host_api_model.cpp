@@ -6,6 +6,10 @@
 #include "mcp/mcp_host_api.h"
 
 #include "mcp/mcp_host_api_common.h"
+#include "api/api_text_entities.h"
+#include "iv/iv_rich_message_html_export.h"
+#include "iv/iv_rich_message_serializer.h"
+#include "iv/iv_rich_page.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
 #include "data/data_document.h"
@@ -176,6 +180,28 @@ QJsonObject Host::MessageJson(not_null<HistoryItem*> item) {
 		{ "text", item->originalText().text },
 		{ "media", MediaJson(item) },
 	};
+	const auto session = &item->history()->session();
+	if (const auto &entities = item->originalText().entities; !entities.empty()) {
+		result["entities"] = TlJson(
+			Api::EntitiesToMTP(session, entities, Api::ConvertOption::SkipLocal),
+			u"Vector<MessageEntity>"_q);
+	}
+	const auto full = item->fullRichPage();
+	if (const auto page = full ? full : item->richPage()) {
+		auto input = Iv::SerializeInputRichMessage(
+			session,
+			*page,
+			Iv::SerializeInputRichMessageMode::Draft);
+		if (input.value) {
+			result["rich_message"] = TlJson(*input.value, u"InputRichMessage"_q);
+		}
+		if (page->part) {
+			result["rich_message_part"] = true;
+		}
+		result["text_html"] = QString::fromUtf8(Iv::RichBlocksClipboardHtml(
+			{ .blocks = page->blocks, .rtl = page->rtl },
+			session));
+	}
 	if (const auto reply = item->replyToId()) {
 		result["reply_to"] = double(reply.bare);
 	}
