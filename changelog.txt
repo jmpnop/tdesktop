@@ -1,3 +1,7 @@
+7.5.1q (10.12.26)
+
+- Host API message JSON carries entities (TL MessageEntity JSON) and, for rich messages, rich_message (TL InputRichMessage JSON), rich_message_part and text_html.
+
 7.5.1p (10.12.26)
 
 - host.events covers every signed-in account (accounts "all"), tags events with account_id, and replays missed message events from a per-account encrypted journal (since, jseq, gap). New host.events.ack and host.events.journal; new kinds accountAdded, accountRemoved and gap.
