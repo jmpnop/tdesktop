@@ -39,7 +39,8 @@ bool JournaledKind(const QString &kind) {
 		|| (kind == u"edit"_q)
 		|| (kind == u"delete"_q)
 		|| (kind == u"removed"_q)
-		|| (kind == u"mediaExpiring"_q);
+		|| (kind == u"mediaExpiring"_q)
+		|| (kind == u"joinRequests"_q);
 }
 
 QJsonObject TaggedEvent(

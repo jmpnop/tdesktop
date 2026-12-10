@@ -337,6 +337,7 @@ void TestJournalTagging() {
 	Check(tagged["account"].toString() == "@me", "event carries account");
 	Check(tagged["account_id"].toString() == "42", "event carries account_id");
 	Check(MCP::Host::JournaledKind("removed")
+		&& MCP::Host::JournaledKind("joinRequests")
 		&& !MCP::Host::JournaledKind("unreadChanged")
 		&& !MCP::Host::JournaledKind("accountAdded"),
 		"only message kinds are journaled");

@@ -15,6 +15,8 @@
 #include "storage/details/storage_file_utilities.h"
 #include "data/data_session.h"
 #include "data/data_changes.h"
+#include "data/data_channel.h"
+#include "data/data_chat.h"
 #include "data/data_document.h"
 #include "data/data_media_types.h"
 #include "data/data_photo.h"
@@ -48,6 +50,7 @@ constexpr auto kMaxJournalPage = 500;
 		u"mediaExpiring"_q,
 		u"storyExpiring"_q,
 		u"unreadChanged"_q,
+		u"joinRequests"_q,
 		u"accountAdded"_q,
 		u"accountRemoved"_q,
 		u"gap"_q,
@@ -333,6 +336,32 @@ void HostApi::bindSession(
 			&& !update.story->expired()) {
 			record(entry, StoryExpiring(update.story));
 		}
+	}, entry->sessionLifetime);
+
+	session->changes().peerUpdates(
+		Data::PeerUpdate::Flag::PendingRequests
+	) | rpl::on_next([=](const Data::PeerUpdate &update) {
+		const auto peer = update.peer;
+		const auto chat = peer->asChat();
+		const auto channel = peer->asChannel();
+		if (!chat && !channel) {
+			return;
+		}
+		const auto &recent = chat
+			? chat->recentRequesters()
+			: channel->recentRequesters();
+		auto requesters = QJsonArray();
+		for (const auto &user : recent) {
+			requesters.append(QString::number(user.bare));
+		}
+		record(entry, QJsonObject{
+			{ "kind", u"joinRequests"_q },
+			{ "peer", PeerString(peer) },
+			{ "pending", chat
+				? chat->pendingRequestsCount()
+				: channel->pendingRequestsCount() },
+			{ "recent_requesters", requesters },
+		});
 	}, entry->sessionLifetime);
 
 	using HistoryFlag = Data::HistoryUpdate::Flag;
