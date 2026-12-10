@@ -1,3 +1,7 @@
+7.5.1p (10.12.26)
+
+- host.events covers every signed-in account (accounts "all"), tags events with account_id, and replays missed message events from a per-account encrypted journal (since, jseq, gap). New host.events.ack and host.events.journal; new kinds accountAdded, accountRemoved and gap.
+
 7.5.1o (09.12.26)
 
 - The archive group moved to TeleBox plugins: archive store, retention, analytics, semantic search, chat tools (list_chats, get_chat_info, read_messages, search_messages), archive readers and bots. The client drops their 42 tools, its three archive resources and the archiver, analytics, semantic search and bot engines behind them, leaving 420 tools.
