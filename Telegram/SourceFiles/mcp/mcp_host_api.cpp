@@ -7,6 +7,8 @@
 
 #include "mcp/mcp_host_api_common.h"
 #include "mcp/mcp_host_journal.h"
+#include "mcp/mcp_host_notify.h"
+#include "data/notify/data_notify_settings.h"
 
 #include "mcp/mcp_host_tl.h"
 #include "mcp/mcp_server.h"
@@ -416,6 +418,14 @@ void SendInvoke(
 			auto from = response.reply.constData();
 			if (updates.read(from, from + response.reply.size())) {
 				session->api().applyUpdates(updates);
+			}
+		} else if (method == u"account.updateNotifySettings"_q
+			&& !response.reply.isEmpty()
+			&& response.reply[0] == mtpc_boolTrue) {
+			if (const auto call = Host::ReadNotifySettingsCall(data)) {
+				session->data().notifySettings().apply(
+					call->peer,
+					call->settings);
 			}
 		} else if (IsOwnDeletion(method)) {
 			const auto offset = ApplyOwnDeletion(

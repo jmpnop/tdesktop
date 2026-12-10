@@ -4,6 +4,7 @@
 // https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "mcp/mcp_host_journal.h"
+#include "mcp/mcp_host_notify.h"
 #include "mcp/mcp_host_tl.h"
 
 #include "scheme.h"
@@ -476,6 +477,66 @@ void TestUploadedInputFile() {
 	}
 }
 
+
+void TestNotifySettingsCall() {
+	using Flag = MTPDinputPeerNotifySettings::Flag;
+	const auto mute = MCP::Host::ReadNotifySettingsCall(Typed(
+		MTPaccount_UpdateNotifySettings(
+			MTP_inputNotifyPeer(MTP_inputPeerSelf()),
+			MTP_inputPeerNotifySettings(
+				MTP_flags(Flag::f_mute_until | Flag::f_silent),
+				MTPBool(),
+				MTP_boolTrue(),
+				MTP_int(1796938000),
+				MTPNotificationSound(),
+				MTPBool(),
+				MTPBool(),
+				MTPNotificationSound()))));
+	Check(mute.has_value(), "a mute call reads back");
+	if (mute) {
+		const auto &data = mute->settings.data();
+		Check(mute->peer.type() == mtpc_inputNotifyPeer
+			&& data.vmute_until()
+			&& data.vmute_until()->v == 1796938000
+			&& data.vsilent()
+			&& data.vsilent()->type() == mtpc_boolTrue
+			&& !data.vshow_previews()
+			&& !data.vother_sound(),
+			"a mute carries mute_until and silent, nothing else");
+	}
+	const auto unmute = MCP::Host::ReadNotifySettingsCall(Typed(
+		MTPaccount_UpdateNotifySettings(
+			MTP_inputNotifyUsers(),
+			MTP_inputPeerNotifySettings(
+				MTP_flags(Flag::f_mute_until),
+				MTPBool(),
+				MTPBool(),
+				MTP_int(0),
+				MTPNotificationSound(),
+				MTPBool(),
+				MTPBool(),
+				MTPNotificationSound()))));
+	Check(unmute
+		&& unmute->peer.type() == mtpc_inputNotifyUsers
+		&& unmute->settings.data().vmute_until()->v == 0,
+		"a default-scope unmute reads back");
+	Check(!MCP::Host::ReadNotifySettingsCall(Typed(
+		MTPaccount_UpdateNotifySettings(
+			MTP_inputNotifyPeer(MTP_inputPeerEmpty()),
+			MTP_inputPeerNotifySettings(
+				MTP_flags(0),
+				MTPBool(),
+				MTPBool(),
+				MTPint(),
+				MTPNotificationSound(),
+				MTPBool(),
+				MTPBool(),
+				MTPNotificationSound())))),
+		"an empty peer is never applied");
+	Check(!MCP::Host::ReadNotifySettingsCall(QByteArray("xx")),
+		"a foreign call is ignored");
+}
+
 } // namespace
 
 int main() {
@@ -490,6 +551,7 @@ int main() {
 	TestEntitiesRoundTrip();
 	TestRichMessage();
 	TestUploadedInputFile();
+	TestNotifySettingsCall();
 	std::printf("host tl: %d checks, %d failed\n", Checks, Failures);
 	return Failures ? 1 : 0;
 }

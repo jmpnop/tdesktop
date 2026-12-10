@@ -3266,6 +3266,8 @@ DEPENDS
 add_library(tlgrm_mcp_host_tl STATIC
     ${src_loc}/mcp/mcp_host_journal.cpp
     ${src_loc}/mcp/mcp_host_journal.h
+    ${src_loc}/mcp/mcp_host_notify.cpp
+    ${src_loc}/mcp/mcp_host_notify.h
     ${src_loc}/mcp/mcp_host_tl.cpp
     ${src_loc}/mcp/mcp_host_tl.h
     ${host_tl_scheme}
