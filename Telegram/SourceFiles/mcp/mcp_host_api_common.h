@@ -96,13 +96,29 @@ constexpr auto kAccountMismatchCode = -32011;
 [[nodiscard]] QJsonObject MessageJson(not_null<HistoryItem*> item);
 
 template <typename Type>
-[[nodiscard]] QJsonValue TlJson(const Type &value, const QString &type) {
+[[nodiscard]] HostTl::Decoded TlDecoded(
+		const Type &value,
+		const QString &type) {
+	static_assert(
+		tl::is_boxed_v<Type>,
+		"A bare MTP value writes no constructor id: pass the boxed type.");
 	auto buffer = mtpBuffer();
 	value.write(buffer);
 	const auto bytes = QByteArray(
 		reinterpret_cast<const char*>(buffer.constData()),
 		buffer.size() * sizeof(mtpPrime));
-	return HostTl::Decode(bytes, type).value;
+	return HostTl::Decode(bytes, type);
+}
+
+template <typename Type>
+[[nodiscard]] QJsonValue TlJson(const Type &value, const QString &type) {
+	auto decoded = TlDecoded(value, type);
+	return decoded.error.isEmpty()
+		? std::move(decoded.value)
+		: QJsonValue(QJsonObject{
+			{ "_", u"undecodable"_q },
+			{ "error", decoded.error },
+		});
 }
 
 } // namespace MCP::Host

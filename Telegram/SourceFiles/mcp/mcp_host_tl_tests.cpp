@@ -426,6 +426,56 @@ void TestRichMessage() {
 		"rich message blocks decode as nested TL JSON");
 }
 
+
+void TestUploadedInputFile() {
+	const auto bare = MTP_inputFile(
+		MTP_long(77),
+		MTP_int(1),
+		MTP_string("a.png"),
+		MTP_string("0123456789abcdef0123456789abcdef"));
+	Check(!MCP::HostTl::Decode(Typed(bare), u"InputFile"_q).error.isEmpty(),
+		"a bare InputFile has no constructor id and does not decode");
+	const auto small = MTPInputFile(bare);
+	const auto big = MTPInputFile(MTP_inputFileBig(
+		MTP_long(78),
+		MTP_int(30),
+		MTP_string("b.mp4")));
+	const auto smallJson = MCP::HostTl::Decode(Typed(small), u"InputFile"_q);
+	const auto bigJson = MCP::HostTl::Decode(Typed(big), u"InputFile"_q);
+	Check(smallJson.error.isEmpty()
+		&& smallJson.value.toObject()["_"].toString() == u"inputFile"_q
+		&& smallJson.value.toObject()["id"].toString() == u"77"_q
+		&& smallJson.value.toObject()["md5_checksum"].toString().size() == 32,
+		"an uploaded small file decodes as inputFile");
+	Check(bigJson.error.isEmpty()
+		&& bigJson.value.toObject()["_"].toString() == u"inputFileBig"_q
+		&& bigJson.value.toObject()["parts"].toInt() == 30,
+		"an uploaded big file decodes as inputFileBig");
+
+	const auto function = MCP::HostTl::FindFunction(u"messages.uploadMedia"_q);
+	for (const auto &[file, json] : {
+			std::pair{ small, smallJson.value },
+			std::pair{ big, bigJson.value } }) {
+		auto params = Json(R"({"peer": {"_": "inputPeerSelf"}})");
+		params["media"] = QJsonObject{
+			{ "_", "inputMediaUploadedPhoto" },
+			{ "file", json },
+		};
+		const auto call = MCP::HostTl::EncodeCall(*function, params);
+		Check(call.error.isEmpty() && call.data == Typed(MTPmessages_UploadMedia(
+			MTP_flags(0),
+			MTPstring(),
+			MTP_inputPeerSelf(),
+			MTP_inputMediaUploadedPhoto(
+				MTP_flags(0),
+				file,
+				MTPVector<MTPInputDocument>(),
+				MTPint(),
+				MTPInputDocument()))),
+			"an uploaded file's JSON feeds inputMediaUploadedPhoto unchanged");
+	}
+}
+
 } // namespace
 
 int main() {
@@ -439,6 +489,7 @@ int main() {
 	TestJournalTagging();
 	TestEntitiesRoundTrip();
 	TestRichMessage();
+	TestUploadedInputFile();
 	std::printf("host tl: %d checks, %d failed\n", Checks, Failures);
 	return Failures ? 1 : 0;
 }

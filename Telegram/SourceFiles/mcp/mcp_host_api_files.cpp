@@ -91,20 +91,26 @@ void PumpUpload(const std::shared_ptr<Upload> &upload) {
 		const auto big = (upload->size > kUseBigFilesFrom);
 		const auto md5 = QString::fromLatin1(upload->md5.result().toHex());
 		const auto file = big
-			? MTP_inputFileBig(
+			? MTPInputFile(MTP_inputFileBig(
 				MTP_long(upload->id),
 				MTP_int(upload->parts),
-				MTP_string(upload->name))
-			: MTP_inputFile(
+				MTP_string(upload->name)))
+			: MTPInputFile(MTP_inputFile(
 				MTP_long(upload->id),
 				MTP_int(upload->parts),
 				MTP_string(upload->name),
-				MTP_string(md5));
-		FinishUpload(upload, Result(QJsonObject{
-			{ "input_file", TlJson(file, u"InputFile"_q) },
-			{ "size", QString::number(upload->size) },
-			{ "md5", md5 },
-		}));
+				MTP_string(md5)));
+		auto decoded = TlDecoded(file, u"InputFile"_q);
+		FinishUpload(upload, decoded.error.isEmpty()
+			? Result(QJsonObject{
+				{ "input_file", std::move(decoded.value) },
+				{ "size", QString::number(upload->size) },
+				{ "md5", md5 },
+			})
+			: Error(
+				u"undecodable_result"_q,
+				u"The uploaded file did not encode as InputFile: "_q
+					+ decoded.error));
 		return;
 	}
 	while (upload->inFlight < kUploadWindow && upload->next < upload->parts) {
