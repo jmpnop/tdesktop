@@ -1,3 +1,7 @@
+7.5.1u (10.12.26)
+
+- A mute or unmute sent with host.invoke account.updateNotifySettings reaches the client's chat list and host.model.dialogs at once.
+
 7.5.1t (10.12.26)
 
 - host.files.upload returns input_file as the documented TL InputFile object instead of null.
