@@ -18,8 +18,12 @@
 #include "main/main_session.h"
 #include "ui/image/image.h"
 #include "apiwrap.h"
+#include "base/random.h"
+#include "base/weak_ptr.h"
 
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QDir>
+#include <QtCore/QTimer>
 #include <QtCore/QFileInfo>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QUuid>
@@ -30,6 +34,132 @@ namespace {
 using namespace Host;
 
 constexpr auto kPollInterval = crl::time(250);
+constexpr auto kUseBigFilesFrom = int64(10 * 1024 * 1024);
+constexpr auto kMaxUploadParts = 4000;
+constexpr auto kUploadWindow = 4;
+constexpr auto kDefaultUploadTimeout = 10 * 60 * 1000;
+constexpr auto kMaxUploadTimeout = 60 * 60 * 1000;
+
+struct Upload {
+	base::weak_ptr<Main::Session> session;
+	QFile file;
+	QString name;
+	int64 size = 0;
+	int partSize = 0;
+	int parts = 0;
+	uint64 id = 0;
+	int next = 0;
+	int inFlight = 0;
+	int saved = 0;
+	bool finished = false;
+	QCryptographicHash md5 = QCryptographicHash(QCryptographicHash::Md5);
+	Fn<void(QJsonObject)> reply;
+};
+
+[[nodiscard]] int UploadPartSize(int64 size) {
+	if (size < 1024 * 1024) {
+		return 32 * 1024;
+	} else if (size <= 32 * 1024 * 1024) {
+		return 64 * 1024;
+	}
+	for (const auto part : { 128 * 1024, 256 * 1024, 512 * 1024 }) {
+		if ((size + part - 1) / part <= kMaxUploadParts) {
+			return part;
+		}
+	}
+	return 0;
+}
+
+void FinishUpload(const std::shared_ptr<Upload> &upload, QJsonObject result) {
+	if (!upload->finished) {
+		upload->finished = true;
+		upload->file.close();
+		base::take(upload->reply)(std::move(result));
+	}
+}
+
+void PumpUpload(const std::shared_ptr<Upload> &upload) {
+	const auto session = upload->session.get();
+	if (upload->finished) {
+		return;
+	} else if (!session) {
+		FinishUpload(upload, Error(
+			u"account_changed"_q,
+			u"The account signed out during the upload"_q));
+		return;
+	} else if (upload->saved == upload->parts) {
+		const auto big = (upload->size > kUseBigFilesFrom);
+		const auto md5 = QString::fromLatin1(upload->md5.result().toHex());
+		const auto file = big
+			? MTP_inputFileBig(
+				MTP_long(upload->id),
+				MTP_int(upload->parts),
+				MTP_string(upload->name))
+			: MTP_inputFile(
+				MTP_long(upload->id),
+				MTP_int(upload->parts),
+				MTP_string(upload->name),
+				MTP_string(md5));
+		FinishUpload(upload, Result(QJsonObject{
+			{ "input_file", TlJson(file, u"InputFile"_q) },
+			{ "size", QString::number(upload->size) },
+			{ "md5", md5 },
+		}));
+		return;
+	}
+	while (upload->inFlight < kUploadWindow && upload->next < upload->parts) {
+		const auto part = upload->next++;
+		const auto expected = int(std::min(
+			int64(upload->partSize),
+			upload->size - int64(part) * upload->partSize));
+		const auto bytes = upload->file.read(expected);
+		if (bytes.size() != expected) {
+			FinishUpload(upload, Error(
+				u"read_failed"_q,
+				u"The file changed or could not be read"_q));
+			return;
+		}
+		upload->md5.addData(bytes);
+		++upload->inFlight;
+		const auto done = [=](const MTPBool &result) {
+			--upload->inFlight;
+			if (!mtpIsTrue(result)) {
+				FinishUpload(upload, Error(
+					u"upload_failed"_q,
+					u"Telegram refused a file part"_q));
+				return;
+			}
+			++upload->saved;
+			PumpUpload(upload);
+		};
+		const auto fail = [=](const MTP::Error &error) {
+			--upload->inFlight;
+			FinishUpload(upload, Error(
+				error.type(),
+				u"Telegram answered %1 %2"_q
+					.arg(error.code())
+					.arg(error.type()),
+				QJsonObject{
+					{ "rpc_code", error.code() },
+					{ "rpc_type", error.type() },
+				}));
+		};
+		if (upload->size > kUseBigFilesFrom) {
+			session->api().request(MTPupload_SaveBigFilePart(
+				MTP_long(upload->id),
+				MTP_int(part),
+				MTP_int(upload->parts),
+				MTP_bytes(bytes)
+			)).done(done).fail(fail).send();
+		} else {
+			session->api().request(MTPupload_SaveFilePart(
+				MTP_long(upload->id),
+				MTP_int(part),
+				MTP_bytes(bytes)
+			)).done(done).fail(fail).send();
+		}
+	}
+}
 constexpr auto kThumbTimeout = crl::time(15000);
 
 [[nodiscard]] QString FreePath(const QString &dir, QString name) {
@@ -132,6 +262,52 @@ QJsonObject HostApi::filesDownload(
 		_downloadTimer.callEach(kPollInterval);
 	}
 	return Result(result);
+}
+
+void HostApi::filesUpload(
+		const QJsonObject &params,
+		Fn<void(QJsonObject)> reply) {
+	const auto session = ActiveSession();
+	if (!session) {
+		reply(Error(u"not_logged_in"_q, u"Tlgrm is not logged in"_q));
+		return;
+	}
+	const auto timeout = params["timeout_ms"].toInt(kDefaultUploadTimeout);
+	if (timeout <= 0 || timeout > kMaxUploadTimeout) {
+		reply(InvalidParams(u"timeout_ms: 1 to 3600000"_q));
+		return;
+	}
+	const auto path = params["path"].toString();
+	const auto info = QFileInfo(path);
+	const auto upload = std::make_shared<Upload>();
+	upload->size = info.size();
+	upload->partSize = UploadPartSize(upload->size);
+	if (path.isEmpty() || !info.isFile()) {
+		reply(InvalidParams(u"path: not an existing file"_q));
+		return;
+	} else if (upload->size <= 0 || !upload->partSize) {
+		reply(InvalidParams(u"path: the file is empty or over 2000 MB"_q));
+		return;
+	}
+	upload->file.setFileName(path);
+	if (!upload->file.open(QIODevice::ReadOnly)) {
+		reply(InvalidParams(u"path: the file cannot be read"_q));
+		return;
+	}
+	upload->session = base::make_weak(session);
+	upload->name = info.fileName();
+	upload->parts = int((upload->size + upload->partSize - 1)
+		/ upload->partSize);
+	upload->id = base::RandomValue<uint64>();
+	upload->reply = std::move(reply);
+	QTimer::singleShot(timeout, qApp, [weak = std::weak_ptr(upload)] {
+		if (const auto upload = weak.lock()) {
+			FinishUpload(upload, Error(
+				u"timeout"_q,
+				u"The upload did not finish in time"_q));
+		}
+	});
+	PumpUpload(upload);
 }
 
 QJsonObject HostApi::filesCancel(

@@ -104,6 +104,7 @@ private:
 		not_null<HistoryItem*> item,
 		const QJsonObject &params,
 		const void *client);
+	void filesUpload(const QJsonObject &params, Fn<void(QJsonObject)> reply);
 	[[nodiscard]] QJsonObject filesCancel(
 		const QJsonObject &params,
 		const void *client);

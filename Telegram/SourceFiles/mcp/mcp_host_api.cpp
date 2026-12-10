@@ -286,6 +286,8 @@ void HostApi::call(
 		withItem(params, reply, [=](not_null<HistoryItem*> item) {
 			reply(filesDownload(item, params, client));
 		});
+	} else if (method == u"host.files.upload"_q) {
+		filesUpload(params, std::move(reply));
 	} else if (method == u"host.files.cancel"_q) {
 		reply(filesCancel(params, client));
 	} else if (method == u"host.files.path"_q) {
