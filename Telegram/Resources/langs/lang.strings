@@ -9372,6 +9372,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_wallet_connect_request_failed" = "Couldn't answer the request.";
 "lng_wallet_connect_request_undelivered" = "Couldn't deliver the answer to the app.";
 "lng_wallet_connect_request_note" = "Note from the requester, not verified: {text}";
+"lng_wallet_withdraw_gift_title" = "Move gift to wallet";
+"lng_wallet_withdraw_revenue_title" = "Withdraw to wallet";
+"lng_wallet_withdraw_request_text" = "{name} asks to send this to your wallet {address}.";
 "lng_wallet_connect_sign_title" = "Sign Data";
 "lng_wallet_connect_sign_data" = "Data";
 "lng_wallet_connect_sign_text_about" = "Review the data carefully and sign only if you agree.";

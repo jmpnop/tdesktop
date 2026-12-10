@@ -308,6 +308,12 @@ void HostApi::call(
 		vaultRequest(params, true, std::move(reply));
 	} else if (method == u"host.vault.send"_q) {
 		vaultRequest(params, false, std::move(reply));
+	} else if (method == u"host.vault.withdrawGift"_q) {
+		vaultWithdraw(params, true, std::move(reply));
+	} else if (method == u"host.vault.withdrawRevenue"_q) {
+		vaultWithdraw(params, false, std::move(reply));
+	} else if (method == u"host.vault.cancel"_q) {
+		reply(vaultCancel());
 	} else if (method == u"host.events.subscribe"_q) {
 		reply(subscribe(params, client));
 	} else if (method == u"host.events.poll"_q) {

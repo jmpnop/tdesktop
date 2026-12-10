@@ -41,6 +41,8 @@ namespace Host {
 class Journal;
 } // namespace Host
 
+struct VaultWithdraw;
+
 class Server;
 
 class HostApi final {
@@ -122,6 +124,11 @@ private:
 		const QJsonObject &params,
 		bool signs,
 		Fn<void(QJsonObject)> reply);
+	void vaultWithdraw(
+		const QJsonObject &params,
+		bool gift,
+		Fn<void(QJsonObject)> reply);
+	[[nodiscard]] QJsonObject vaultCancel();
 	void startEvents();
 	void bindAccounts();
 	void bindSession(not_null<AccountEvents*> entry, Main::Session *session);
@@ -170,6 +177,8 @@ private:
 	bool _accountsBound = false;
 	std::unique_ptr<Wallet::TonConnectBotRequest> _vault;
 	std::unique_ptr<Wallet::TonConnectBotRequest> _vaultReleased;
+	Fn<void(QJsonObject)> _vaultReply;
+	std::shared_ptr<VaultWithdraw> _withdraw;
 	rpl::lifetime _lifetime;
 
 };

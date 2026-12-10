@@ -6,10 +6,21 @@
 #include "mcp/mcp_host_api.h"
 
 #include "mcp/mcp_host_api_common.h"
+#include "boxes/transfer_gift_box.h"
+#include "lang/lang_keys.h"
+#include "mtproto/details/mtproto_serialized_request.h"
+#include "mtproto/mtp_instance.h"
+#include "ui/layers/generic_box.h"
+#include "ui/text/text_utilities.h"
+#include "ui/widgets/labels.h"
+#include "styles/style_boxes.h"
+#include "styles/style_layers.h"
 #include "wallet/wallet_session.h"
 #include "wallet/wallet_ton_connect_bot.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+
+#include <cstring>
 
 namespace MCP {
 namespace {
@@ -56,7 +67,28 @@ constexpr auto kMaxMessages = 4;
 		: nullptr;
 }
 
+[[nodiscard]] Window::SessionController *ControllerFor(
+		not_null<Main::Session*> session) {
+	const auto window = Core::App().activePrimaryWindow();
+	const auto controller = window ? window->sessionController() : nullptr;
+	return (controller && &controller->session() == session)
+		? controller
+		: nullptr;
+}
+
+[[nodiscard]] QJsonObject Cancelled() {
+	return Error(u"cancelled"_q, u"The request was cancelled"_q);
+}
+
 } // namespace
+
+struct VaultWithdraw {
+	base::weak_qptr<Ui::BoxContent> box;
+	std::shared_ptr<Ui::Show> show;
+	Fn<void(QJsonObject)> reply;
+	bool started = false;
+	bool sending = false;
+};
 
 QJsonObject HostApi::vaultAddresses() const {
 	const auto session = ActiveSession();
@@ -90,7 +122,7 @@ void HostApi::vaultRequest(
 		return;
 	}
 	_vaultReleased = nullptr;
-	if (_vault) {
+	if (_vault || _withdraw) {
 		reply(Error(
 			u"busy"_q,
 			u"Another vault request is waiting for the user"_q));
@@ -165,8 +197,13 @@ void HostApi::vaultRequest(
 		reply(Unavailable(u"no_window"_q));
 		return;
 	}
+	_vaultReply = std::move(reply);
 	args.done = [=](Wallet::TonConnectBotOutcome outcome) {
 		_vaultReleased = base::take(_vault);
+		const auto reply = base::take(_vaultReply);
+		if (!reply) {
+			return;
+		}
 		using Outcome = Wallet::TonConnectBotResult;
 		switch (outcome.result) {
 		case Outcome::Signed: {
@@ -205,6 +242,208 @@ void HostApi::vaultRequest(
 	};
 	_vault = std::make_unique<Wallet::TonConnectBotRequest>(std::move(args));
 	_vault->start();
+}
+
+void HostApi::vaultWithdraw(
+		const QJsonObject &params,
+		bool gift,
+		Fn<void(QJsonObject)> reply) {
+	const auto session = ActiveSession();
+	if (!session) {
+		reply(Error(u"not_logged_in"_q, u"Tlgrm is not logged in"_q));
+		return;
+	}
+	_vaultReleased = nullptr;
+	if (_vault || _withdraw) {
+		reply(Error(
+			u"busy"_q,
+			u"Another vault request is waiting for the user"_q));
+		return;
+	}
+	auto call = QJsonObject();
+	const auto method = gift
+		? u"payments.withdrawStarGift"_q
+		: u"payments.withdrawStarsRevenueToWallet"_q;
+	if (gift) {
+		if (!params["stargift"].isObject()) {
+			reply(InvalidParams(u"stargift: an InputSavedStarGift"_q));
+			return;
+		}
+		call["stargift"] = params["stargift"];
+		if (params["keep_on_profile"].toBool()) {
+			call["keep_on_profile"] = true;
+		}
+	} else {
+		if (!params["peer"].isObject()) {
+			reply(InvalidParams(u"peer: an InputPeer"_q));
+			return;
+		}
+		call["ton"] = true;
+		call["peer"] = params["peer"];
+		if (params.contains(u"amount"_q)) {
+			auto digits = false;
+			params["amount"].toString().toULongLong(&digits);
+			if (!digits) {
+				reply(InvalidParams(
+					u"amount: a nanoton decimal string"_q));
+				return;
+			}
+			call["amount"] = params["amount"];
+		}
+	}
+	const auto function = HostTl::FindFunction(method);
+	auto probe = call;
+	probe["tmp_password"] = QString();
+	if (const auto encoded = HostTl::EncodeCall(*function, probe)
+		; !encoded.error.isEmpty()) {
+		reply(InvalidParams(encoded.error));
+		return;
+	}
+	auto &wallet = session->wallet();
+	const auto presence = wallet.presenceCurrent();
+	if (presence != Wallet::Presence::Ready || !wallet.address()) {
+		reply(Unavailable(PresenceName(presence)));
+		return;
+	}
+	const auto controller = ControllerFor(session);
+	if (!controller) {
+		reply(Unavailable(u"no_window"_q));
+		return;
+	}
+	const auto address = wallet.addressFriendly(false);
+	const auto note = params["description"].toString().left(kMaxNote);
+	const auto state = std::make_shared<VaultWithdraw>();
+	state->show = controller->uiShow();
+	state->reply = std::move(reply);
+	_withdraw = state;
+	const auto finish = [=](QJsonObject result) {
+		if (_withdraw == state) {
+			_withdraw = nullptr;
+		}
+		if (const auto reply = base::take(state->reply)) {
+			reply(std::move(result));
+		}
+		if (const auto box = state->box.get()) {
+			box->closeBox();
+		}
+	};
+	const auto send = [=](
+			const QByteArray &tmpPassword,
+			Fn<void()> done,
+			Fn<void(const MTP::Error &)> fail) {
+		auto full = call;
+		full["tmp_password"] = QString::fromLatin1(tmpPassword.toBase64());
+		const auto encoded = HostTl::EncodeCall(*function, full);
+		const auto primes = int(encoded.data.size() / sizeof(mtpPrime));
+		auto request = MTP::details::SerializedRequest::Prepare(primes);
+		request->resize(request->size() + primes);
+		std::memcpy(
+			request->data() + request->size() - primes,
+			encoded.data.constData(),
+			encoded.data.size());
+		state->sending = true;
+		session->mtp().sendSerialized(
+			MTP::details::GetNextRequestId(),
+			std::move(request),
+			MTP::ResponseHandler{ [=](const MTP::Response &response) {
+				const auto &primes = response.reply;
+				if (!primes.isEmpty() && primes[0] == mtpc_boolTrue) {
+					done();
+				} else {
+					fail(MTP::Error::Local(
+						u"WITHDRAW_FALSE"_q,
+						method + u" returned false"_q));
+				}
+				return true;
+			}, [=](const MTP::Error &error, const MTP::Response &) {
+				fail(error);
+				return true;
+			} },
+			0,
+			0,
+			0);
+	};
+	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+		state->box = box;
+		box->setTitle(gift
+			? tr::lng_wallet_withdraw_gift_title()
+			: tr::lng_wallet_withdraw_revenue_title());
+		box->addRow(object_ptr<Ui::FlatLabel>(
+			box,
+			tr::lng_wallet_withdraw_request_text(
+				lt_name,
+				rpl::single(tr::bold(QString::fromLatin1(kTeleBoxName))),
+				lt_address,
+				rpl::single(tr::bold(address)),
+				tr::marked),
+			st::boxLabel));
+		if (!note.isEmpty()) {
+			box->addRow(object_ptr<Ui::FlatLabel>(
+				box,
+				tr::lng_wallet_connect_request_note(
+					lt_text,
+					rpl::single(note)),
+				st::boxDividerLabel));
+		}
+		box->addButton(tr::lng_continue(), [=] {
+			if (state->started) {
+				return;
+			}
+			state->started = true;
+			RequestWithGiftPassword(controller, box, {
+				.send = send,
+				.succeeded = [=] {
+					finish(Result(QJsonObject{
+						{ "withdrawn", true },
+						{ "address", address },
+					}));
+				},
+				.failed = [=](const MTP::Error &error) {
+					finish(Error(
+						error.type(),
+						u"Telegram answered %1 %2"_q
+							.arg(error.code())
+							.arg(error.type()),
+						QJsonObject{
+							{ "rpc_code", error.code() },
+							{ "rpc_type", error.type() },
+						}));
+				},
+				.dismissed = [=] {
+					finish(Error(u"declined"_q, u"The user declined"_q));
+				},
+			});
+		});
+		box->addButton(tr::lng_cancel(), [=] {
+			box->closeBox();
+		});
+		box->boxClosing() | rpl::on_next([=] {
+			if (!state->sending) {
+				finish(Error(u"declined"_q, u"The user declined"_q));
+			}
+		}, box->lifetime());
+	}));
+}
+
+QJsonObject HostApi::vaultCancel() {
+	if (_vault && _vault->cancel()) {
+		_vaultReleased = base::take(_vault);
+		if (const auto reply = base::take(_vaultReply)) {
+			reply(Cancelled());
+		}
+		return Result(QJsonObject{ { "cancelled", true } });
+	} else if (const auto state = _withdraw; state && !state->sending) {
+		_withdraw = nullptr;
+		if (const auto reply = base::take(state->reply)) {
+			reply(Cancelled());
+		}
+		if (const auto box = state->box.get()) {
+			box->closeBox();
+		}
+		state->show->hideLayer();
+		return Result(QJsonObject{ { "cancelled", true } });
+	}
+	return Result(QJsonObject{ { "cancelled", false } });
 }
 
 } // namespace MCP
