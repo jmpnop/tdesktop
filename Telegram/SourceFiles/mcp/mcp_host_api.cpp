@@ -195,6 +195,7 @@ void SendInvoke(
 		const QJsonObject &callParams,
 		const QByteArray &data,
 		const QString &type,
+		MTP::DcId statsDc,
 		Fn<void(QJsonObject)> reply);
 
 } // namespace
@@ -245,6 +246,22 @@ void HostApi::call(
 		const QJsonObject &params,
 		const void *client,
 		Fn<void(QJsonObject)> reply) {
+	const auto pinned = params.contains(u"account_id"_q)
+		&& (method == u"host.invoke"_q
+			|| method.startsWith(u"host.model."_q));
+	const auto active = AccountId(ActiveSession());
+	if (pinned && params["account_id"].toString() != active) {
+		reply(QJsonObject{ { "error", QJsonObject{
+			{ "code", kAccountMismatchCode },
+			{ "message", u"account_mismatch"_q },
+			{ "data", QJsonObject{
+				{ "active_account_id", active.isEmpty()
+					? QJsonValue(QJsonValue::Null)
+					: QJsonValue(active) },
+			} },
+		} } });
+		return;
+	}
 	if (method == u"host.invoke"_q) {
 		invoke(params, std::move(reply));
 	} else if (method == u"host.session.whoami"_q) {
@@ -320,6 +337,13 @@ void HostApi::invoke(const QJsonObject &params, Fn<void(QJsonObject)> reply) {
 			.arg(HostTl::kSchemeLayer)));
 		return;
 	}
+	const auto statsDc = params.contains(u"stats_dc"_q)
+		? params["stats_dc"].toInt()
+		: 0;
+	if (params.contains(u"stats_dc"_q) && statsDc <= 0) {
+		reply(InvalidParams(u"stats_dc: a positive DC id"_q));
+		return;
+	}
 	const auto callParams = params["params"].toObject();
 	auto call = HostTl::EncodeCall(*function, callParams);
 	if (!call.error.isEmpty()) {
@@ -332,6 +356,7 @@ void HostApi::invoke(const QJsonObject &params, Fn<void(QJsonObject)> reply) {
 		callParams,
 		call.data,
 		call.resultType,
+		statsDc,
 		std::move(reply));
 }
 
@@ -343,6 +368,7 @@ void SendInvoke(
 		const QJsonObject &callParams,
 		const QByteArray &data,
 		const QString &type,
+		MTP::DcId statsDc,
 		Fn<void(QJsonObject)> reply) {
 	const auto primes = int(data.size() / sizeof(mtpPrime));
 	auto request = MTP::details::SerializedRequest::Prepare(primes);
@@ -351,7 +377,18 @@ void SendInvoke(
 		request->data() + request->size() - primes,
 		data.constData(),
 		data.size());
+	const auto requestId = MTP::details::GetNextRequestId();
+	const auto weak = base::make_weak(session);
+	const auto release = [=] {
+		if (const auto strong = statsDc ? weak.get() : nullptr) {
+			strong->api().unregisterStatsRequest(statsDc, requestId);
+		}
+	};
+	if (statsDc) {
+		session->api().registerStatsRequest(statsDc, requestId);
+	}
 	auto done = [=](const MTP::Response &response) {
+		release();
 		const auto bytes = QByteArray(
 			reinterpret_cast<const char*>(response.reply.constData()),
 			response.reply.size() * sizeof(mtpPrime));
@@ -377,7 +414,14 @@ void SendInvoke(
 				callParams,
 				response.reply);
 			if (offset > 0) {
-				SendInvoke(session, method, callParams, data, type, reply);
+				SendInvoke(
+					session,
+					method,
+					callParams,
+					data,
+					type,
+					statsDc,
+					reply);
 				return true;
 			}
 		}
@@ -385,6 +429,7 @@ void SendInvoke(
 		return true;
 	};
 	auto fail = [=](const MTP::Error &error, const MTP::Response &) {
+		release();
 		reply(Error(
 			error.type(),
 			u"Telegram answered %1 %2"_q.arg(error.code()).arg(error.type()),
@@ -395,10 +440,10 @@ void SendInvoke(
 		return true;
 	};
 	session->mtp().sendSerialized(
-		MTP::details::GetNextRequestId(),
+		requestId,
 		std::move(request),
 		MTP::ResponseHandler{ std::move(done), std::move(fail) },
-		0,
+		statsDc ? MTP::ShiftDcId(statsDc, MTP::kStatsDcShift) : 0,
 		0,
 		0);
 }

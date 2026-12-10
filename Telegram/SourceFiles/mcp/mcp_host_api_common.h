@@ -38,6 +38,8 @@ constexpr auto kHostErrorCode = -32010;
 	} } };
 }
 
+constexpr auto kAccountMismatchCode = -32011;
+
 [[nodiscard]] inline QJsonObject InvalidParams(const QString &message) {
 	return QJsonObject{ { "error", QJsonObject{
 		{ "code", -32602 },
