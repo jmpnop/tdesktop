@@ -97,7 +97,8 @@ void HostApi::withItem(
 
 QJsonObject HostApi::filesDownload(
 		not_null<HistoryItem*> item,
-		const QJsonObject &params) {
+		const QJsonObject &params,
+		const void *client) {
 	const auto media = item->media();
 	const auto dir = params["dest_dir"].toString();
 	if (!media || (!media->document() && !media->photo())) {
@@ -107,6 +108,7 @@ QJsonObject HostApi::filesDownload(
 	}
 	auto download = std::make_unique<Download>();
 	download->job = QUuid::createUuid().toString(QUuid::WithoutBraces);
+	download->client = client;
 	download->session = &item->history()->session();
 	download->account = AccountName(download->session);
 	download->accountId = AccountId(download->session);
@@ -130,6 +132,42 @@ QJsonObject HostApi::filesDownload(
 		_downloadTimer.callEach(kPollInterval);
 	}
 	return Result(result);
+}
+
+QJsonObject HostApi::filesCancel(
+		const QJsonObject &params,
+		const void *client) {
+	const auto job = params["job"].toString();
+	const auto i = ranges::find_if(_downloads, [&](const auto &download) {
+		return (download->job == job) && (download->client == client);
+	});
+	if (i == _downloads.end()) {
+		return InvalidParams(u"job: no such running download"_q);
+	}
+	const auto download = std::move(*i);
+	_downloads.erase(i);
+	if (download->document) {
+		download->document->cancel();
+	} else {
+		download->photo->owner()->cancel();
+	}
+	QFile::remove(download->path);
+	push(QJsonObject{
+		{ "kind", u"downloadProgress"_q },
+		{ "account", download->account },
+		{ "account_id", download->accountId },
+		{ "job", download->job },
+		{ "path", download->path },
+		{ "received", QString::number(std::max(download->reported, int64())) },
+		{ "total", QString::number(download->document
+			? download->document->size
+			: int64()) },
+		{ "state", u"cancelled"_q },
+	});
+	if (_downloads.empty()) {
+		_downloadTimer.cancel();
+	}
+	return Result(QJsonObject{ { "cancelled", true } });
 }
 
 void HostApi::checkDownloads() {

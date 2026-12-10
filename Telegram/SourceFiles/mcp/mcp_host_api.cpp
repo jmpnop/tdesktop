@@ -284,8 +284,10 @@ void HostApi::call(
 		reply(modelMessage(params));
 	} else if (method == u"host.files.download"_q) {
 		withItem(params, reply, [=](not_null<HistoryItem*> item) {
-			reply(filesDownload(item, params));
+			reply(filesDownload(item, params, client));
 		});
+	} else if (method == u"host.files.cancel"_q) {
+		reply(filesCancel(params, client));
 	} else if (method == u"host.files.path"_q) {
 		withItem(params, reply, [=](not_null<HistoryItem*> item) {
 			reply(filesPath(item));
@@ -456,6 +458,11 @@ void HostApi::dropClient(const void *client) {
 			i = _subscriptions.erase(i);
 		} else {
 			++i;
+		}
+	}
+	for (const auto &download : _downloads) {
+		if (download->client == client) {
+			download->client = nullptr;
 		}
 	}
 }

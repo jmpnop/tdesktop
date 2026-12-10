@@ -102,7 +102,11 @@ private:
 		Fn<void(not_null<HistoryItem*>)> done);
 	[[nodiscard]] QJsonObject filesDownload(
 		not_null<HistoryItem*> item,
-		const QJsonObject &params);
+		const QJsonObject &params,
+		const void *client);
+	[[nodiscard]] QJsonObject filesCancel(
+		const QJsonObject &params,
+		const void *client);
 	[[nodiscard]] QJsonObject filesPath(not_null<HistoryItem*> item) const;
 	void filesThumb(
 		not_null<HistoryItem*> item,
@@ -143,6 +147,7 @@ private:
 	struct Download {
 		QString job;
 		QString path;
+		const void *client = nullptr;
 		QString account;
 		QString accountId;
 		DocumentData *document = nullptr;
