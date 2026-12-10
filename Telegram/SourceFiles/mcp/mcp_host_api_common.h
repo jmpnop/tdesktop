@@ -53,6 +53,12 @@ constexpr auto kHostErrorCode = -32010;
 		: '@' + username;
 }
 
+[[nodiscard]] inline QString AccountId(Main::Session *session) {
+	return session
+		? QString::number(peerToUser(session->user()->id).bare)
+		: QString();
+}
+
 [[nodiscard]] inline QString AccountName(Main::Session *session) {
 	return session ? AccountName(not_null(session)) : QString();
 }

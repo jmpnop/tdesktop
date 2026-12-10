@@ -6,6 +6,7 @@
 #include "mcp/mcp_host_api.h"
 
 #include "mcp/mcp_host_api_common.h"
+#include "mcp/mcp_host_journal.h"
 
 #include "mcp/mcp_host_tl.h"
 #include "mcp/mcp_server.h"
@@ -54,6 +55,7 @@ using namespace Host;
 	return QJsonObject{
 		{ "account", AccountName(session) },
 		{ "user_id", QString::number(peerToUser(user->id).bare) },
+		{ "account_id", QString::number(peerToUser(user->id).bare) },
 		{ "name", user->name() },
 		{ "phone", MaskedPhone(user->phone()) },
 	};
@@ -291,6 +293,10 @@ void HostApi::call(
 		poll(params, client, std::move(reply));
 	} else if (method == u"host.events.unsubscribe"_q) {
 		reply(unsubscribe(params, client));
+	} else if (method == u"host.events.ack"_q) {
+		reply(eventsAck(params));
+	} else if (method == u"host.events.journal"_q) {
+		reply(eventsJournal());
 	} else {
 		reply(QJsonObject{ { "error", QJsonObject{
 			{ "code", -32601 },

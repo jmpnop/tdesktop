@@ -3264,6 +3264,8 @@ DEPENDS
     ${src_loc}/mtproto/scheme/api.tl
 )
 add_library(tlgrm_mcp_host_tl STATIC
+    ${src_loc}/mcp/mcp_host_journal.cpp
+    ${src_loc}/mcp/mcp_host_journal.h
     ${src_loc}/mcp/mcp_host_tl.cpp
     ${src_loc}/mcp/mcp_host_tl.h
     ${host_tl_scheme}

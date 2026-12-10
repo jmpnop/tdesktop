@@ -28,6 +28,7 @@ class PhotoMedia;
 } // namespace Data
 
 namespace Main {
+class Account;
 class Session;
 } // namespace Main
 
@@ -36,6 +37,9 @@ class TonConnectBotRequest;
 } // namespace Wallet
 
 namespace MCP {
+namespace Host {
+class Journal;
+} // namespace Host
 
 class Server;
 
@@ -62,6 +66,20 @@ private:
 		int dropped = 0;
 		Fn<void(QJsonObject)> waiter;
 		std::shared_ptr<base::Timer> timer;
+		bool allAccounts = false;
+		bool journal = false;
+		base::flat_map<QString, int64> positions;
+		base::flat_map<QString, int64> replayTill;
+	};
+
+	struct AccountEvents {
+		not_null<Main::Account*> account;
+		Main::Session *session = nullptr;
+		QString id;
+		std::unique_ptr<Host::Journal> journal;
+		base::flat_map<PeerId, std::pair<int, int>> unread;
+		rpl::lifetime sessionLifetime;
+		rpl::lifetime lifetime;
 	};
 
 	[[nodiscard]] QJsonObject whoami() const;
@@ -100,7 +118,15 @@ private:
 		bool signs,
 		Fn<void(QJsonObject)> reply);
 	void startEvents();
-	void bindSessionEvents(Main::Session *session);
+	void bindAccounts();
+	void bindSession(not_null<AccountEvents*> entry, Main::Session *session);
+	void record(not_null<AccountEvents*> entry, QJsonObject event);
+	[[nodiscard]] bool inScope(
+		const Subscription &subscription,
+		const QJsonObject &event) const;
+	[[nodiscard]] bool journalPending(const Subscription &subscription) const;
+	[[nodiscard]] QJsonObject eventsAck(const QJsonObject &params);
+	[[nodiscard]] QJsonObject eventsJournal() const;
 	[[nodiscard]] QJsonObject subscribe(
 		const QJsonObject &params,
 		const void *client);
@@ -118,6 +144,7 @@ private:
 		QString job;
 		QString path;
 		QString account;
+		QString accountId;
 		DocumentData *document = nullptr;
 		std::shared_ptr<Data::PhotoMedia> photo;
 		Main::Session *session = nullptr;
@@ -132,10 +159,11 @@ private:
 	base::flat_map<std::pair<QString, uint64>, QString> _savedPhotos;
 	QHash<QString, Subscription> _subscriptions;
 	QString _lastAccount;
-	base::flat_map<PeerId, std::pair<int, int>> _unread;
+	QString _activeAccountId;
+	std::vector<std::unique_ptr<AccountEvents>> _accounts;
+	bool _accountsBound = false;
 	std::unique_ptr<Wallet::TonConnectBotRequest> _vault;
 	std::unique_ptr<Wallet::TonConnectBotRequest> _vaultReleased;
-	rpl::lifetime _sessionEvents;
 	rpl::lifetime _lifetime;
 
 };

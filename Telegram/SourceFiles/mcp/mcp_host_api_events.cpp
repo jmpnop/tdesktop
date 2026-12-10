@@ -6,6 +6,13 @@
 #include "mcp/mcp_host_api.h"
 
 #include "mcp/mcp_host_api_common.h"
+#include "mcp/mcp_host_journal.h"
+#include "core/application.h"
+#include "main/main_account.h"
+#include "main/main_domain.h"
+#include "main/main_session.h"
+#include "storage/storage_account.h"
+#include "storage/details/storage_file_utilities.h"
 #include "data/data_session.h"
 #include "data/data_changes.h"
 #include "data/data_document.h"
@@ -16,7 +23,9 @@
 #include "history/history_item.h"
 #include "history/history_unread_things.h"
 
+#include <QtCore/QDataStream>
 #include <QtCore/QDateTime>
+#include <QtCore/QJsonArray>
 #include <QtCore/QUuid>
 
 namespace MCP {
@@ -26,6 +35,7 @@ using namespace Host;
 
 constexpr auto kMaxQueuedEvents = 1000;
 constexpr auto kMaxPollTimeout = 30000;
+constexpr auto kMaxJournalPage = 500;
 
 [[nodiscard]] const base::flat_set<QString> &Kinds() {
 	static const auto result = base::flat_set<QString>{
@@ -38,6 +48,9 @@ constexpr auto kMaxPollTimeout = 30000;
 		u"mediaExpiring"_q,
 		u"storyExpiring"_q,
 		u"unreadChanged"_q,
+		u"accountAdded"_q,
+		u"accountRemoved"_q,
+		u"gap"_q,
 	};
 	return result;
 }
@@ -69,6 +82,14 @@ constexpr auto kMaxPollTimeout = 30000;
 
 [[nodiscard]] QJsonValue OrNull(const QString &value) {
 	return value.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(value);
+}
+
+[[nodiscard]] std::optional<int64> SeqValue(const QJsonValue &value) {
+	auto ok = false;
+	const auto result = value.isString()
+		? value.toString().toLongLong(&ok)
+		: value.toVariant().toLongLong(&ok);
+	return (ok && result >= 0) ? std::make_optional(result) : std::nullopt;
 }
 
 [[nodiscard]] QJsonObject MediaExpiring(not_null<HistoryItem*> item) {
@@ -119,24 +140,124 @@ void HostApi::startEvents() {
 	Core::App().domain().activeSessionValue(
 	) | rpl::on_next([=](Main::Session *session) {
 		const auto account = AccountName(session);
+		_activeAccountId = AccountId(session);
 		if (account == _lastAccount) {
 			return;
 		}
 		const auto previous = std::exchange(_lastAccount, account);
-		bindSessionEvents(session);
 		push(QJsonObject{
 			{ "kind", u"accountChanged"_q },
 			{ "account", OrNull(account) },
+			{ "account_id", OrNull(_activeAccountId) },
 			{ "previous", OrNull(previous) },
 		});
 	}, _lifetime);
+
+	Core::App().domain().accountsChanges(
+	) | rpl::on_next([=] {
+		bindAccounts();
+	}, _lifetime);
+	bindAccounts();
+	_accountsBound = true;
 }
 
-void HostApi::bindSessionEvents(Main::Session *session) {
-	_sessionEvents.destroy();
-	_unread.clear();
+void HostApi::bindAccounts() {
+	auto alive = base::flat_set<not_null<Main::Account*>>();
+	for (const auto &[index, account] : Core::App().domain().accounts()) {
+		alive.emplace(account.get());
+	}
+	for (auto i = _accounts.begin(); i != _accounts.end();) {
+		if (!alive.contains((*i)->account)) {
+			bindSession(i->get(), nullptr);
+			i = _accounts.erase(i);
+		} else {
+			++i;
+		}
+	}
+	for (const auto &account : alive) {
+		const auto known = ranges::any_of(_accounts, [&](const auto &entry) {
+			return entry->account == account;
+		});
+		if (known) {
+			continue;
+		}
+		_accounts.push_back(std::make_unique<AccountEvents>(
+			AccountEvents{ .account = account }));
+		const auto entry = _accounts.back().get();
+		account->sessionValue(
+		) | rpl::on_next([=](Main::Session *session) {
+			bindSession(entry, session);
+		}, entry->lifetime);
+	}
+}
+
+void HostApi::bindSession(
+		not_null<AccountEvents*> entry,
+		Main::Session *session) {
+	if (entry->session == session) {
+		return;
+	}
+	entry->sessionLifetime.destroy();
+	entry->unread.clear();
+	if (const auto was = std::exchange(entry->session, nullptr)) {
+		const auto id = std::exchange(entry->id, QString());
+		const auto name = AccountName(was);
+		if (const auto journal = std::exchange(entry->journal, nullptr)) {
+			if (!Core::Quitting()) {
+				journal->destroy();
+			}
+		}
+		for (auto &subscription : _subscriptions) {
+			subscription.positions.remove(id);
+		}
+		if (_accountsBound && !Core::Quitting()) {
+			push(QJsonObject{
+				{ "kind", u"accountRemoved"_q },
+				{ "account", OrNull(name) },
+				{ "account_id", OrNull(id) },
+			});
+		}
+	}
 	if (!session) {
 		return;
+	}
+	entry->session = session;
+	entry->id = AccountId(session);
+	const auto key = entry->account->local().peekLegacyLocalKey();
+	entry->journal = std::make_unique<Host::Journal>(
+		entry->account->local().basePath() + u"mcp_journal"_q,
+		Host::JournalCipher{
+			.encrypt = [=](const QByteArray &plain) {
+				auto data = Storage::details::EncryptedDescriptor(
+					sizeof(quint32) + plain.size());
+				data.stream << plain;
+				return Storage::details::PrepareEncrypted(data, key);
+			},
+			.decrypt = [=](const QByteArray &sealed)
+			-> std::optional<QByteArray> {
+				auto data = Storage::details::EncryptedDescriptor();
+				if (!Storage::details::DecryptLocal(data, sealed, key)) {
+					return std::nullopt;
+				}
+				auto plain = QByteArray();
+				data.stream >> plain;
+				if (data.stream.status() != QDataStream::Ok) {
+					return std::nullopt;
+				}
+				return plain;
+			},
+		});
+	for (auto &subscription : _subscriptions) {
+		if (subscription.journal) {
+			subscription.positions[entry->id] = entry->journal->headSeq();
+		}
+	}
+	if (_accountsBound) {
+		push(QJsonObject{
+			{ "kind", u"accountAdded"_q },
+			{ "account", AccountName(session) },
+			{ "account_id", entry->id },
+		});
 	}
 	using MessageFlag = Data::MessageUpdate::Flag;
 	session->changes().messageUpdates(
@@ -160,13 +281,13 @@ void HostApi::bindSessionEvents(Main::Session *session) {
 		if (added && (update.flags & MessageFlag::Edited)) {
 			event["edited"] = true;
 		}
-		push(std::move(event));
+		record(entry, std::move(event));
 		if (added) {
 			if (auto expiring = MediaExpiring(item); !expiring.isEmpty()) {
-				push(std::move(expiring));
+				record(entry, std::move(expiring));
 			}
 		}
-	}, _sessionEvents);
+	}, entry->sessionLifetime);
 
 	session->data().messagesDeleted(
 	) | rpl::on_next([=](const std::vector<FullMsgId> &ids) {
@@ -174,7 +295,7 @@ void HostApi::bindSessionEvents(Main::Session *session) {
 			const auto item = id.peer
 				? session->data().message(id)
 				: nullptr;
-			push(QJsonObject{
+			record(entry, QJsonObject{
 				{ "kind", u"delete"_q },
 				{ "peer", id.peer
 					? QJsonValue(QString::number(id.peer.value))
@@ -185,7 +306,7 @@ void HostApi::bindSessionEvents(Main::Session *session) {
 					: QJsonValue(QJsonValue::Null) },
 			});
 		}
-	}, _sessionEvents);
+	}, entry->sessionLifetime);
 
 	// itemRemoved() fires while the item is still readable.
 	session->data().itemRemoved(
@@ -196,23 +317,23 @@ void HostApi::bindSessionEvents(Main::Session *session) {
 			return;
 		}
 		const auto raw = const_cast<HistoryItem*>(item.get());
-		push(QJsonObject{
+		record(entry, QJsonObject{
 			{ "kind", u"removed"_q },
 			{ "peer", PeerString(item->history()->peer) },
 			{ "id", double(item->id.bare) },
 			{ "reason", RemovalReasonName(reason) },
 			{ "message", MessageJson(raw) },
 		});
-	}, _sessionEvents);
+	}, entry->sessionLifetime);
 
 	session->changes().storyUpdates(
 		Data::StoryUpdate::Flag::NewAdded
 	) | rpl::on_next([=](const Data::StoryUpdate &update) {
 		if (!(update.flags & Data::StoryUpdate::Flag::Destroyed)
 			&& !update.story->expired()) {
-			push(StoryExpiring(update.story));
+			record(entry, StoryExpiring(update.story));
 		}
-	}, _sessionEvents);
+	}, entry->sessionLifetime);
 
 	using HistoryFlag = Data::HistoryUpdate::Flag;
 	session->changes().historyUpdates(
@@ -222,18 +343,35 @@ void HostApi::bindSessionEvents(Main::Session *session) {
 		const auto now = std::make_pair(
 			history->unreadCount(),
 			history->unreadMentions().count(0));
-		auto &was = _unread[history->peer->id];
+		auto &was = entry->unread[history->peer->id];
 		if (was == now) {
 			return;
 		}
 		was = now;
-		push(QJsonObject{
+		record(entry, QJsonObject{
 			{ "kind", u"unreadChanged"_q },
 			{ "peer", PeerString(history->peer) },
 			{ "unread", now.first },
 			{ "mentions", now.second },
 		});
-	}, _sessionEvents);
+	}, entry->sessionLifetime);
+}
+
+void HostApi::record(not_null<AccountEvents*> entry, QJsonObject event) {
+	event = Host::TaggedEvent(
+		std::move(event),
+		AccountName(entry->session),
+		entry->id);
+	event["at"] = double(QDateTime::currentSecsSinceEpoch());
+	if (Host::JournaledKind(event["kind"].toString()) && entry->journal) {
+		entry->journal->append(event);
+		for (auto i = _subscriptions.begin(); i != _subscriptions.end(); ++i) {
+			if (i->journal && i->waiter && inScope(*i, event)) {
+				i->timer->callOnce(0);
+			}
+		}
+	}
+	push(std::move(event));
 }
 
 QJsonObject HostApi::subscribe(
@@ -251,22 +389,100 @@ QJsonObject HostApi::subscribe(
 		}
 		kinds.emplace(kind);
 	}
+	const auto accounts = params["accounts"].toString(u"active"_q);
+	if (accounts != u"active"_q && accounts != u"all"_q) {
+		return InvalidParams(u"accounts: \"active\" or \"all\""_q);
+	}
+	const auto since = params["since"];
+	if (!since.isUndefined() && !since.isObject()) {
+		return InvalidParams(u"since: an object of account_id to jseq"_q);
+	} else if (since.isObject() && accounts != u"all"_q) {
+		return InvalidParams(u"since: needs accounts \"all\""_q);
+	}
 	const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
 	auto subscription = Subscription{
 		.client = client,
 		.kinds = kinds,
 		.timer = std::make_shared<base::Timer>([=] { deliver(id); }),
+		.allAccounts = (accounts == u"all"_q),
+		.journal = since.isObject(),
 	};
+	auto heads = QJsonObject();
+	if (subscription.journal) {
+		const auto from = since.toObject();
+		for (auto i = from.begin(); i != from.end(); ++i) {
+			if (!SeqValue(i.value())) {
+				return InvalidParams(
+					u"since.%1: a jseq this client returned"_q.arg(i.key()));
+			}
+		}
+		for (const auto &entry : _accounts) {
+			if (!entry->journal) {
+				continue;
+			}
+			const auto head = entry->journal->headSeq();
+			heads[entry->id] = QString::number(head);
+			subscription.replayTill[entry->id] = head;
+			subscription.positions[entry->id] = from.contains(entry->id)
+				? std::min(*SeqValue(from[entry->id]), head)
+				: head;
+		}
+		for (auto i = from.begin(); i != from.end(); ++i) {
+			if (!subscription.positions.contains(i.key())) {
+				subscription.queue.emplace_back(
+					subscription.nextSeq++,
+					QJsonObject{
+						{ "kind", u"accountRemoved"_q },
+						{ "account", QJsonValue(QJsonValue::Null) },
+						{ "account_id", i.key() },
+						{ "replayed", true },
+					});
+			}
+		}
+	}
 	_subscriptions.insert(id, std::move(subscription));
 	auto names = QJsonArray();
 	for (const auto &kind : kinds) {
 		names.append(kind);
 	}
-	return Result(QJsonObject{
+	auto result = QJsonObject{
 		{ "subscription", id },
 		{ "kinds", names },
+		{ "accounts", accounts },
 		{ "cursor", u"0"_q },
-	});
+	};
+	if (since.isObject()) {
+		result["journal"] = heads;
+	}
+	return Result(result);
+}
+
+bool HostApi::inScope(
+		const Subscription &subscription,
+		const QJsonObject &event) const {
+	const auto kind = event["kind"].toString();
+	const auto account = event["account_id"].toString();
+	return subscription.allAccounts
+		|| account.isEmpty()
+		|| (account == _activeAccountId)
+		|| (kind == u"accountChanged"_q)
+		|| (kind == u"accountAdded"_q)
+		|| (kind == u"accountRemoved"_q);
+}
+
+bool HostApi::journalPending(const Subscription &subscription) const {
+	if (!subscription.journal) {
+		return false;
+	}
+	for (const auto &entry : _accounts) {
+		const auto i = subscription.positions.find(entry->id);
+		if (entry->journal
+			&& i != subscription.positions.end()
+			&& entry->journal->headSeq() > i->second) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void HostApi::poll(
@@ -307,7 +523,7 @@ void HostApi::poll(
 		}));
 	}
 	i->waiter = std::move(reply);
-	if (!i->queue.empty() || !timeout) {
+	if (!i->queue.empty() || journalPending(*i) || !timeout) {
 		deliver(id);
 	} else {
 		i->timer->callOnce(timeout);
@@ -327,6 +543,42 @@ void HostApi::deliver(const QString &id) {
 		copy["seq"] = QString::number(seq);
 		events.append(copy);
 		cursor = seq;
+	}
+	auto budget = kMaxJournalPage;
+	for (const auto &entry : _accounts) {
+		const auto position = i->positions.find(entry->id);
+		if (!i->journal
+			|| !entry->journal
+			|| position == i->positions.end()
+			|| budget <= 0) {
+			continue;
+		}
+		const auto items = entry->journal->read(position->second, budget);
+		budget -= int(items.size());
+		const auto till = i->replayTill[entry->id];
+		for (const auto &item : items) {
+			if (item.gapTo) {
+				events.append(QJsonObject{
+					{ "kind", u"gap"_q },
+					{ "account", OrNull(AccountName(entry->session)) },
+					{ "account_id", entry->id },
+					{ "from_seq", QString::number(item.seq) },
+					{ "to_seq", QString::number(item.gapTo) },
+				});
+				position->second = item.gapTo;
+				continue;
+			}
+			position->second = item.seq;
+			if (!i->kinds.contains(item.event["kind"].toString())) {
+				continue;
+			}
+			auto event = item.event;
+			event["jseq"] = QString::number(item.seq);
+			if (item.seq <= till) {
+				event["replayed"] = true;
+			}
+			events.append(event);
+		}
 	}
 	auto result = QJsonObject{
 		{ "subscription", id },
@@ -365,10 +617,16 @@ void HostApi::push(QJsonObject event) {
 	const auto kind = event["kind"].toString();
 	if (!event.contains(u"account"_q)) {
 		event["account"] = OrNull(_lastAccount);
+		event["account_id"] = OrNull(_activeAccountId);
 	}
-	event["at"] = double(QDateTime::currentSecsSinceEpoch());
+	if (!event.contains(u"at"_q)) {
+		event["at"] = double(QDateTime::currentSecsSinceEpoch());
+	}
+	const auto journaled = Host::JournaledKind(kind);
 	for (auto i = _subscriptions.begin(); i != _subscriptions.end(); ++i) {
-		if (!i->kinds.contains(kind)) {
+		if (!i->kinds.contains(kind)
+			|| !inScope(*i, event)
+			|| (i->journal && journaled)) {
 			continue;
 		}
 		i->queue.emplace_back(i->nextSeq++, event);
@@ -380,6 +638,44 @@ void HostApi::push(QJsonObject event) {
 			i->timer->callOnce(0);
 		}
 	}
+}
+
+QJsonObject HostApi::eventsAck(const QJsonObject &params) {
+	const auto id = params["account_id"].toString();
+	const auto seq = SeqValue(params["seq"]);
+	const auto i = ranges::find_if(_accounts, [&](const auto &entry) {
+		return entry->journal && entry->id == id;
+	});
+	if (i == _accounts.end()) {
+		return InvalidParams(u"account_id: a signed-in account"_q);
+	} else if (!seq) {
+		return InvalidParams(u"seq: a jseq this client returned"_q);
+	}
+	(*i)->journal->ack(*seq);
+	return Result(QJsonObject{
+		{ "account_id", id },
+		{ "acked_seq", QString::number((*i)->journal->acked()) },
+	});
+}
+
+QJsonObject HostApi::eventsJournal() const {
+	auto rows = QJsonArray();
+	for (const auto &entry : _accounts) {
+		if (!entry->journal) {
+			continue;
+		}
+		const auto &journal = *entry->journal;
+		rows.append(QJsonObject{
+			{ "account", AccountName(entry->session) },
+			{ "account_id", entry->id },
+			{ "head_seq", QString::number(journal.headSeq()) },
+			{ "tail_seq", QString::number(journal.tailSeq()) },
+			{ "acked_seq", QString::number(journal.acked()) },
+			{ "entries", journal.entries() },
+			{ "bytes", double(journal.bytes()) },
+		});
+	}
+	return Result(QJsonObject{ { "accounts", rows } });
 }
 
 } // namespace MCP

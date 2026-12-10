@@ -3,15 +3,22 @@
 // For license and copyright information please follow this link:
 // https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
+#include "mcp/mcp_host_journal.h"
 #include "mcp/mcp_host_tl.h"
 
 #include "scheme.h"
 #include "mtproto/details/mtproto_dump_to_text.h"
 
 #include <QtCore/QJsonArray>
+#include <QtCore/QDateTime>
+#include <QtCore/QDir>
+#include <QtCore/QFile>
 #include <QtCore/QJsonDocument>
+#include <QtCore/QTemporaryDir>
 
+#include <chrono>
 #include <cstdio>
+#include <filesystem>
 
 namespace MTP::details {
 
@@ -184,12 +191,168 @@ void TestDecode() {
 	Check(MCP::HostTl::Decode(yes, u"Bool"_q).value.toBool(), "Bool decodes");
 }
 
+
+MCP::Host::JournalCipher Cipher(char key) {
+	return {
+		.encrypt = [=](const QByteArray &plain) {
+			auto result = QByteArray("J") + key + plain;
+			for (auto i = 2; i < result.size(); ++i) {
+				result[i] = char(result[i] ^ key);
+			}
+			return result;
+		},
+		.decrypt = [=](const QByteArray &sealed)
+		-> std::optional<QByteArray> {
+			if (sealed.size() < 2 || sealed[0] != 'J' || sealed[1] != key) {
+				return std::nullopt;
+			}
+			auto result = sealed.mid(2);
+			for (auto &c : result) {
+				c = char(c ^ key);
+			}
+			return result;
+		},
+	};
+}
+
+QJsonObject Event(int n) {
+	return QJsonObject{
+		{ "kind", "newMessage" },
+		{ "n", n },
+		{ "text", QString(100, QChar('x')) },
+	};
+}
+
+void TestJournalAppendAndReopen() {
+	auto dir = QTemporaryDir();
+	const auto path = dir.path() + "/j";
+	const auto limits = MCP::Host::JournalLimits{ .segmentEntries = 4 };
+	{
+		auto journal = MCP::Host::Journal(path, Cipher('a'), limits);
+		for (auto i = 1; i <= 10; ++i) {
+			Check(journal.append(Event(i)) == i, "journal seqs count from 1");
+		}
+		Check(journal.headSeq() == 10, "journal head after appends");
+		Check(journal.entries() == 10, "journal keeps every entry");
+	}
+	auto journal = MCP::Host::Journal(path, Cipher('a'), limits);
+	Check(journal.headSeq() == 10, "journal head survives a reopen");
+	Check(journal.append(Event(11)) == 11, "journal seq continues after reopen");
+	const auto all = journal.read(0, 100);
+	Check(all.size() == 11, "journal reads back every entry");
+	Check(!all.empty() && all.front().event["n"].toInt() == 1,
+		"journal read starts at the oldest");
+}
+
+void TestJournalReplayAfterSeq() {
+	auto dir = QTemporaryDir();
+	auto journal = MCP::Host::Journal(
+		dir.path() + "/j",
+		Cipher('a'),
+		{ .segmentEntries = 3 });
+	for (auto i = 1; i <= 9; ++i) {
+		journal.append(Event(i));
+	}
+	const auto page = journal.read(4, 3);
+	Check(page.size() == 3, "journal replay honours the limit");
+	Check(page.size() == 3
+		&& page[0].seq == 5
+		&& page[2].seq == 7
+		&& !page[0].gapTo
+		&& page[0].event["n"].toInt() == 5,
+		"journal replay starts after the seq");
+	Check(journal.read(9, 10).empty(), "journal replay at head is empty");
+}
+
+void TestJournalGaps() {
+	auto dir = QTemporaryDir();
+	auto now = int64(QDateTime::currentSecsSinceEpoch());
+	auto journal = MCP::Host::Journal(
+		dir.path() + "/count",
+		Cipher('a'),
+		{ .segmentEntries = 10, .maxEntries = 30 },
+		[&] { return now; });
+	for (auto i = 1; i <= 55; ++i) {
+		journal.append(Event(i));
+	}
+	Check(journal.entries() <= 30, "journal prunes past maxEntries");
+	const auto tail = journal.tailSeq();
+	Check(tail > 1, "journal tail moves on pruning");
+	const auto page = journal.read(0, 5);
+	Check(!page.empty()
+		&& page[0].seq == 1
+		&& page[0].gapTo == tail - 1,
+		"journal reports pruned seqs as one gap");
+	Check(page.size() > 1 && page[1].seq == tail,
+		"journal continues after the gap");
+
+	auto bytes = MCP::Host::Journal(
+		dir.path() + "/bytes",
+		Cipher('a'),
+		{ .segmentEntries = 5, .maxBytes = 2000 });
+	for (auto i = 1; i <= 40; ++i) {
+		bytes.append(Event(i));
+	}
+	Check(bytes.bytes() <= 2000 + 5 * 200, "journal prunes past maxBytes");
+	Check(bytes.tailSeq() > 1, "journal byte pruning moves the tail");
+
+	const auto agePath = dir.path() + "/age";
+	auto age = MCP::Host::Journal(
+		agePath,
+		Cipher('a'),
+		{ .segmentEntries = 2, .maxAgeSeconds = 100 },
+		[&] { return now; });
+	for (auto i = 1; i <= 4; ++i) {
+		age.append(Event(i));
+	}
+	auto error = std::error_code();
+	std::filesystem::last_write_time(
+		QFile::encodeName(agePath + "/0000000000000001.seg").toStdString(),
+		std::filesystem::file_time_type::clock::now() - std::chrono::seconds(1000),
+		error);
+	Check(!error, "journal age mtime is set");
+	now += 10;
+	age.append(Event(5));
+	Check(age.tailSeq() == 3, "journal prunes segments past maxAgeSeconds");
+}
+
+void TestJournalWrongKey() {
+	auto dir = QTemporaryDir();
+	const auto path = dir.path() + "/j";
+	{
+		auto journal = MCP::Host::Journal(path, Cipher('a'));
+		for (auto i = 1; i <= 3; ++i) {
+			journal.append(Event(i));
+		}
+	}
+	auto journal = MCP::Host::Journal(path, Cipher('b'));
+	const auto page = journal.read(0, 10);
+	Check(page.size() == 1 && page[0].seq == 1 && page[0].gapTo == 3,
+		"journal reports undecryptable records as a gap");
+	Check(journal.append(Event(4)) == 4, "journal keeps its seq under a new key");
+}
+
+void TestJournalTagging() {
+	const auto tagged = MCP::Host::TaggedEvent(Event(1), "@me", "42");
+	Check(tagged["account"].toString() == "@me", "event carries account");
+	Check(tagged["account_id"].toString() == "42", "event carries account_id");
+	Check(MCP::Host::JournaledKind("removed")
+		&& !MCP::Host::JournaledKind("unreadChanged")
+		&& !MCP::Host::JournaledKind("accountAdded"),
+		"only message kinds are journaled");
+}
+
 } // namespace
 
 int main() {
 	TestGetHistory();
 	TestSendMessage();
 	TestDecode();
+	TestJournalAppendAndReopen();
+	TestJournalReplayAfterSeq();
+	TestJournalGaps();
+	TestJournalWrongKey();
+	TestJournalTagging();
 	std::printf("host tl: %d checks, %d failed\n", Checks, Failures);
 	return Failures ? 1 : 0;
 }
