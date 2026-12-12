@@ -39,6 +39,8 @@ using namespace Host;
 constexpr auto kMaxDialogs = 500;
 constexpr auto kMaxMessages = 200;
 constexpr auto kDialogsWait = crl::time(30'000);
+constexpr auto kServerDialogsPage = 100;
+constexpr auto kServerDialogsPages = 40;
 
 [[nodiscard]] bool DialogsComplete(not_null<Main::Session*> session) {
 	auto &data = session->data();
@@ -461,6 +463,101 @@ QJsonObject HostApi::modelHistory(const QJsonObject &params) const {
 	});
 }
 
+namespace {
+
+struct ServerDialogsSearch {
+	base::weak_ptr<Main::Session> session;
+	PeerId id = 0;
+	int folder = 0;
+	int pages = 0;
+	TimeId offsetDate = 0;
+	MsgId offsetId = 0;
+	PeerData *offsetPeer = nullptr;
+	Fn<void()> done;
+};
+
+void SearchServerDialogs(std::shared_ptr<ServerDialogsSearch> search) {
+	const auto session = search->session.get();
+	if (!session || session->data().peerLoaded(search->id)) {
+		search->done();
+		return;
+	} else if (search->pages++ >= kServerDialogsPages) {
+		search->done();
+		return;
+	}
+	const auto nextFolder = [=] {
+		if (search->folder == 0) {
+			search->folder = Data::Folder::kId;
+			search->offsetDate = 0;
+			search->offsetId = 0;
+			search->offsetPeer = nullptr;
+			SearchServerDialogs(search);
+		} else {
+			search->done();
+		}
+	};
+	session->api().request(MTPmessages_GetDialogs(
+		MTP_flags(MTPmessages_GetDialogs::Flag::f_folder_id),
+		MTP_int(search->folder),
+		MTP_int(search->offsetDate),
+		MTP_int(search->offsetId),
+		(search->offsetPeer
+			? search->offsetPeer->input()
+			: MTP_inputPeerEmpty()),
+		MTP_int(kServerDialogsPage),
+		MTP_long(0)
+	)).done([=](const MTPmessages_Dialogs &result) {
+		const auto session = search->session.get();
+		if (!session) {
+			search->done();
+			return;
+		}
+		auto more = false;
+		result.match([](const MTPDmessages_dialogsNotModified &) {
+		}, [&](const auto &data) {
+			session->data().processUsers(data.vusers());
+			session->data().processChats(data.vchats());
+			const auto &dialogs = data.vdialogs().v;
+			const auto &messages = data.vmessages().v;
+			for (const auto &dialog : ranges::views::reverse(dialogs)) {
+				if (dialog.type() != mtpc_dialog) {
+					continue;
+				}
+				const auto &fields = dialog.c_dialog();
+				const auto peer = peerFromMTP(fields.vpeer());
+				const auto top = MsgId(fields.vtop_message().v);
+				const auto message = ranges::find_if(messages, [&](
+						const MTPMessage &message) {
+					return (IdFromMessage(message) == top)
+						&& (PeerFromMessage(message) == peer);
+				});
+				const auto date = (message != messages.end())
+					? DateFromMessage(*message)
+					: TimeId(0);
+				if (date) {
+					search->offsetDate = date;
+					search->offsetId = top;
+					search->offsetPeer = session->data().peerLoaded(peer);
+					more = (search->offsetPeer != nullptr)
+						&& (dialogs.size() >= kServerDialogsPage);
+					break;
+				}
+			}
+		});
+		if (session->data().peerLoaded(search->id)) {
+			search->done();
+		} else if (more) {
+			SearchServerDialogs(search);
+		} else {
+			nextFolder();
+		}
+	}).fail([=] {
+		search->done();
+	}).send();
+}
+
+} // namespace
+
 void HostApi::modelPeer(
 		const QJsonObject &params,
 		Fn<void(QJsonObject)> reply) const {
@@ -498,7 +595,22 @@ void HostApi::modelPeer(
 				u"timeout"_q,
 				u"The chat list did not load in time, retry"_q));
 		} else {
-			reply(InvalidParams(u"peer: this account has no such chat"_q));
+			auto search = std::make_shared<ServerDialogsSearch>();
+			search->session = base::make_weak(session);
+			search->id = id;
+			search->done = [=] {
+				if (ActiveSession() != session) {
+					reply(Error(
+						u"account_changed"_q,
+						u"The account changed while the chat list was loading"_q));
+				} else if (const auto peer = session->data().peerLoaded(id)) {
+					reply(Result(PeerJson(peer)));
+				} else {
+					reply(InvalidParams(
+						u"peer: this account has no such chat"_q));
+				}
+			};
+			SearchServerDialogs(std::move(search));
 		}
 	});
 }
