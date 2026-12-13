@@ -992,13 +992,15 @@ void ApiWrap::requestMoreDialogs(Data::Folder *folder) {
 	const auto state = dialogsLoadState(folder);
 	const auto traceFolder = folder ? folder->id() : 0;
 	if (!state) {
-		LOG(("Dialogs Trace: folder %1 request skipped, no load state"
+		DEBUG_LOG(("Dialogs Trace: account %1 folder %2 request skipped, no load state"
+		).arg(_session->userId().bare
 			).arg(traceFolder));
 		return;
 	} else if (state->requestId) {
 		return;
 	} else if (_dialogsLoadBlockedByDate.current()) {
-		LOG(("Dialogs Trace: folder %1 request skipped, blocked by date"
+		DEBUG_LOG(("Dialogs Trace: account %1 folder %2 request skipped, blocked by date"
+		).arg(_session->userId().bare
 			).arg(traceFolder));
 		return;
 	}
@@ -1008,8 +1010,8 @@ void ApiWrap::requestMoreDialogs(Data::Folder *folder) {
 	const auto flags = MTPmessages_GetDialogs::Flag::f_exclude_pinned
 		| MTPmessages_GetDialogs::Flag::f_folder_id;
 	const auto hash = uint64(0);
-	LOG(("Dialogs Trace: folder %1 request offset_date %2 offset_id %3 "
-		"offset_peer %4 limit %5"
+	DEBUG_LOG(("Dialogs Trace: account %1 folder %2 request offset_date %3 offset_id %4 offset_peer %5 limit %6"
+		).arg(_session->userId().bare
 		).arg(traceFolder
 		).arg(state->offsetDate
 		).arg(state->offsetId.bare
@@ -1027,7 +1029,8 @@ void ApiWrap::requestMoreDialogs(Data::Folder *folder) {
 		MTP_long(hash)
 	)).done([=](const MTPmessages_Dialogs &result) {
 		result.match([&](const MTPDmessages_dialogsNotModified &) {
-			LOG(("Dialogs Trace: folder %1 answer notModified"
+			DEBUG_LOG(("Dialogs Trace: account %1 folder %2 answer notModified"
+		).arg(_session->userId().bare
 				).arg(traceFolder));
 		}, [&](const auto &data) {
 			auto missing = 0;
@@ -1043,8 +1046,8 @@ void ApiWrap::requestMoreDialogs(Data::Folder *folder) {
 					});
 					if (!found) {
 						++missing;
-						LOG(("Dialogs Trace: folder %1 dialog peer %2 "
-							"top_message %3 not in messages"
+						DEBUG_LOG(("Dialogs Trace: account %1 folder %2 dialog peer %3 top_message %4 not in messages"
+		).arg(_session->userId().bare
 							).arg(traceFolder
 							).arg(peer.value
 							).arg(id));
@@ -1054,8 +1057,8 @@ void ApiWrap::requestMoreDialogs(Data::Folder *folder) {
 				});
 			}
 			const auto slice = (result.type() == mtpc_messages_dialogsSlice);
-			LOG(("Dialogs Trace: folder %1 answer %2 count %3 dialogs %4 "
-				"messages %5 chats %6 users %7 non_dialog %8 missing_top %9"
+			DEBUG_LOG(("Dialogs Trace: account %1 folder %2 answer %3 count %4 dialogs %5 messages %6 chats %7 users %8 non_dialog %9 missing_top %10"
+		).arg(_session->userId().bare
 				).arg(traceFolder
 				).arg(slice ? "dialogsSlice" : "dialogs"
 				).arg(slice
@@ -1074,8 +1077,8 @@ void ApiWrap::requestMoreDialogs(Data::Folder *folder) {
 			LOG(("API Error: not-modified received for requested dialogs."));
 			return 0;
 		}, [&](const MTPDmessages_dialogs &data) {
-			LOG(("Dialogs Trace: folder %1 marked received, "
-				"full dialogs answer").arg(traceFolder));
+			DEBUG_LOG(("Dialogs Trace: account %1 folder %2 marked received, full dialogs answer"
+		).arg(_session->userId().bare).arg(traceFolder));
 			if (state) {
 				state->listReceived = true;
 				dialogsLoadFinish(folder); // may kill 'state'.
@@ -1191,8 +1194,8 @@ void ApiWrap::updateDialogsOffset(
 		}
 	}
 	if (const auto state = dialogsLoadState(folder)) {
-		LOG(("Dialogs Trace: folder %1 next offset_date %2 offset_id %3 "
-			"offset_peer %4%5"
+		DEBUG_LOG(("Dialogs Trace: account %1 folder %2 next offset_date %3 offset_id %4 offset_peer %5%6"
+		).arg(_session->userId().bare
 			).arg(folder ? folder->id() : 0
 			).arg(lastDate
 			).arg(lastMsgId.bare
@@ -1228,7 +1231,8 @@ void ApiWrap::dialogsLoadFinish(Data::Folder *folder) {
 	if (!state || !state->listReceived || !state->pinnedReceived) {
 		return;
 	}
-	LOG(("Dialogs Trace: folder %1 loaded"
+	DEBUG_LOG(("Dialogs Trace: account %1 folder %2 loaded"
+		).arg(_session->userId().bare
 		).arg(folder ? folder->id() : 0));
 	if (folder) {
 		_foldersLoadState.remove(folder);

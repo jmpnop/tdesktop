@@ -13,6 +13,7 @@
 #include "base/flat_map.h"
 #include "base/flat_set.h"
 #include "base/timer.h"
+#include "base/weak_ptr.h"
 #include "data/data_peer_id.h"
 
 #include <deque>
@@ -42,6 +43,20 @@ class Journal;
 } // namespace Host
 
 struct VaultWithdraw;
+
+struct ServerDialogs {
+	base::weak_ptr<Main::Session> session;
+	bool running = false;
+	bool complete = false;
+	crl::time checked = 0;
+	TimeId floodUntil = 0;
+	std::vector<Fn<void()>> waiters;
+	int folder = 0;
+	int pages = 0;
+	TimeId offsetDate = 0;
+	MsgId offsetId = 0;
+	PeerData *offsetPeer = nullptr;
+};
 
 class Server;
 
@@ -98,6 +113,10 @@ private:
 		const QJsonObject &params,
 		Fn<void(QJsonObject)> reply) const;
 	[[nodiscard]] QJsonObject modelMessage(const QJsonObject &params) const;
+	void serverDialogsLookup(
+		not_null<Main::Session*> session,
+		PeerId id,
+		Fn<void(QJsonObject)> reply) const;
 	void withItem(
 		const QJsonObject &params,
 		Fn<void(QJsonObject)> reply,
@@ -170,6 +189,7 @@ private:
 	// Where host.files.download saved each photo, by account and photo id:
 	// unlike a document, a photo keeps no saved location in the client.
 	base::flat_map<std::pair<QString, uint64>, QString> _savedPhotos;
+	mutable std::shared_ptr<ServerDialogs> _serverDialogs;
 	QHash<QString, Subscription> _subscriptions;
 	QString _lastAccount;
 	QString _activeAccountId;

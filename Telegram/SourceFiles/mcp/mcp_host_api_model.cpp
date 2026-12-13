@@ -25,6 +25,7 @@
 #include "history/history_unread_things.h"
 #include "history/view/history_view_element.h"
 #include "apiwrap.h"
+#include "base/unixtime.h"
 #include "base/weak_ptr.h"
 #include "data/data_session.h"
 #include "main/main_session.h"
@@ -41,6 +42,7 @@ constexpr auto kMaxMessages = 200;
 constexpr auto kDialogsWait = crl::time(30'000);
 constexpr auto kServerDialogsPage = 100;
 constexpr auto kServerDialogsPages = 40;
+constexpr auto kServerDialogsTtl = crl::time(10 * 60 * 1000);
 
 [[nodiscard]] bool DialogsComplete(not_null<Main::Session*> session) {
 	auto &data = session->data();
@@ -465,51 +467,38 @@ QJsonObject HostApi::modelHistory(const QJsonObject &params) const {
 
 namespace {
 
-struct ServerDialogsSearch {
-	base::weak_ptr<Main::Session> session;
-	PeerId id = 0;
-	int folder = 0;
-	int pages = 0;
-	TimeId offsetDate = 0;
-	MsgId offsetId = 0;
-	PeerData *offsetPeer = nullptr;
-	Fn<void()> done;
-};
-
-void SearchServerDialogs(std::shared_ptr<ServerDialogsSearch> search) {
-	const auto session = search->session.get();
-	if (!session || session->data().peerLoaded(search->id)) {
-		search->done();
-		return;
-	} else if (search->pages++ >= kServerDialogsPages) {
-		search->done();
-		return;
-	}
-	const auto nextFolder = [=] {
-		if (search->folder == 0) {
-			search->folder = Data::Folder::kId;
-			search->offsetDate = 0;
-			search->offsetId = 0;
-			search->offsetPeer = nullptr;
-			SearchServerDialogs(search);
-		} else {
-			search->done();
+void PageServerDialogs(std::shared_ptr<ServerDialogs> cache) {
+	const auto session = cache->session.get();
+	const auto finish = [=](bool complete, TimeId floodUntil) {
+		cache->running = false;
+		cache->complete = complete;
+		cache->checked = crl::now();
+		cache->floodUntil = floodUntil;
+		for (const auto &waiter : base::take(cache->waiters)) {
+			waiter();
 		}
 	};
+	if (!session) {
+		finish(false, 0);
+		return;
+	} else if (cache->pages++ >= kServerDialogsPages) {
+		finish(true, 0);
+		return;
+	}
 	session->api().request(MTPmessages_GetDialogs(
 		MTP_flags(MTPmessages_GetDialogs::Flag::f_folder_id),
-		MTP_int(search->folder),
-		MTP_int(search->offsetDate),
-		MTP_int(search->offsetId),
-		(search->offsetPeer
-			? search->offsetPeer->input()
+		MTP_int(cache->folder),
+		MTP_int(cache->offsetDate),
+		MTP_int(cache->offsetId),
+		(cache->offsetPeer
+			? cache->offsetPeer->input()
 			: MTP_inputPeerEmpty()),
 		MTP_int(kServerDialogsPage),
 		MTP_long(0)
 	)).done([=](const MTPmessages_Dialogs &result) {
-		const auto session = search->session.get();
+		const auto session = cache->session.get();
 		if (!session) {
-			search->done();
+			finish(false, 0);
 			return;
 		}
 		auto more = false;
@@ -535,25 +524,33 @@ void SearchServerDialogs(std::shared_ptr<ServerDialogsSearch> search) {
 					? DateFromMessage(*message)
 					: TimeId(0);
 				if (date) {
-					search->offsetDate = date;
-					search->offsetId = top;
-					search->offsetPeer = session->data().peerLoaded(peer);
-					more = (search->offsetPeer != nullptr)
+					cache->offsetDate = date;
+					cache->offsetId = top;
+					cache->offsetPeer = session->data().peerLoaded(peer);
+					more = (cache->offsetPeer != nullptr)
 						&& (dialogs.size() >= kServerDialogsPage);
 					break;
 				}
 			}
 		});
-		if (session->data().peerLoaded(search->id)) {
-			search->done();
-		} else if (more) {
-			SearchServerDialogs(search);
+		if (more) {
+			PageServerDialogs(cache);
+		} else if (cache->folder == 0) {
+			cache->folder = Data::Folder::kId;
+			cache->offsetDate = 0;
+			cache->offsetId = 0;
+			cache->offsetPeer = nullptr;
+			PageServerDialogs(cache);
 		} else {
-			nextFolder();
+			finish(true, 0);
 		}
-	}).fail([=] {
-		search->done();
-	}).send();
+	}).fail([=](const MTP::Error &error) {
+		const auto flood = error.type().startsWith(u"FLOOD_WAIT_"_q);
+		const auto seconds = flood
+			? error.type().mid(11).toInt()
+			: 0;
+		finish(false, flood ? (base::unixtime::now() + seconds) : 0);
+	}).handleFloodErrors().send();
 }
 
 } // namespace
@@ -595,22 +592,7 @@ void HostApi::modelPeer(
 				u"timeout"_q,
 				u"The chat list did not load in time, retry"_q));
 		} else {
-			auto search = std::make_shared<ServerDialogsSearch>();
-			search->session = base::make_weak(session);
-			search->id = id;
-			search->done = [=] {
-				if (ActiveSession() != session) {
-					reply(Error(
-						u"account_changed"_q,
-						u"The account changed while the chat list was loading"_q));
-				} else if (const auto peer = session->data().peerLoaded(id)) {
-					reply(Result(PeerJson(peer)));
-				} else {
-					reply(InvalidParams(
-						u"peer: this account has no such chat"_q));
-				}
-			};
-			SearchServerDialogs(std::move(search));
+			serverDialogsLookup(session, id, reply);
 		}
 	});
 }
@@ -632,6 +614,57 @@ QJsonObject HostApi::modelMessage(const QJsonObject &params) const {
 		: Error(
 			u"not_loaded"_q,
 			u"The client does not hold that message; use host.invoke"_q);
+}
+
+void HostApi::serverDialogsLookup(
+		not_null<Main::Session*> session,
+		PeerId id,
+		Fn<void(QJsonObject)> reply) const {
+	if (!_serverDialogs || _serverDialogs->session.get() != session) {
+		_serverDialogs = std::make_shared<ServerDialogs>();
+		_serverDialogs->session = base::make_weak(session);
+	}
+	const auto cache = _serverDialogs;
+	const auto answer = [=] {
+		if (ActiveSession() != session) {
+			reply(Error(
+				u"account_changed"_q,
+				u"The account changed while the chat list was loading"_q));
+		} else if (const auto peer = session->data().peerLoaded(id)) {
+			reply(Result(PeerJson(peer)));
+		} else if (cache->floodUntil > base::unixtime::now()) {
+			reply(Error(
+				u"timeout"_q,
+				u"Telegram is throttling chat list requests, retry later"_q,
+				QJsonObject{ {
+					"retry_after",
+					double(cache->floodUntil - base::unixtime::now()),
+				} }));
+		} else if (!cache->complete) {
+			reply(Error(
+				u"timeout"_q,
+				u"The chat list did not load in time, retry"_q));
+		} else {
+			reply(InvalidParams(u"peer: this account has no such chat"_q));
+		}
+	};
+	const auto fresh = cache->complete
+		&& (crl::now() - cache->checked < kServerDialogsTtl);
+	if (fresh || cache->floodUntil > base::unixtime::now()) {
+		answer();
+		return;
+	}
+	cache->waiters.push_back(answer);
+	if (!cache->running) {
+		cache->running = true;
+		cache->complete = false;
+		cache->folder = 0;
+		cache->pages = 0;
+		cache->offsetDate = 0;
+		cache->offsetId = 0;
+		cache->offsetPeer = nullptr;
+		PageServerDialogs(cache);
+	}
 }
 
 } // namespace MCP
