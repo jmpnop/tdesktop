@@ -1,3 +1,7 @@
+7.5.1x (14.12.26)
+
+- Ships TeleBox 0.6.8: Digest writes its summaries with a local model (LM Studio) and checks translated lines.
+
 7.5.1w (13.12.26)
 
 - host.model.peer pages Telegram's chat list at most once per session for chats the client hasn't loaded, remembers misses, and answers Telegram throttling at once as a retryable timeout instead of stalling.
