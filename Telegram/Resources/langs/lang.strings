@@ -9372,7 +9372,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_wallet_connect_request_failed" = "Couldn't answer the request.";
 "lng_wallet_connect_request_undelivered" = "Couldn't deliver the answer to the app.";
 "lng_wallet_connect_request_note" = "Note from the requester, not verified: {text}";
-"lng_wallet_withdraw_gift_title" = "Move gift to wallet";
+"lng_wallet_withdraw_gift_title" = "Withdraw gift to wallet";
+"lng_wallet_withdraw_to" = "To your wallet {address}";
+"lng_wallet_withdraw_keep_yes" = "Keep on profile: yes";
+"lng_wallet_withdraw_keep_no" = "Keep on profile: no";
+"lng_wallet_withdraw_requested" = "Requested by {name}";
 "lng_wallet_withdraw_revenue_title" = "Withdraw to wallet";
 "lng_wallet_withdraw_request_text" = "{name} asks to send this to your wallet {address}.";
 "lng_wallet_connect_sign_title" = "Sign Data";

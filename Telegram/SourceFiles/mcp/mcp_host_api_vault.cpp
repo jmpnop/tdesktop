@@ -6,7 +6,11 @@
 #include "mcp/mcp_host_api.h"
 
 #include "mcp/mcp_host_api_common.h"
+#include "api/api_premium.h"
+#include "base/unixtime.h"
+#include "boxes/star_gift_cover_box.h"
 #include "boxes/transfer_gift_box.h"
+#include "data/data_star_gift.h"
 #include "lang/lang_keys.h"
 #include "mtproto/details/mtproto_serialized_request.h"
 #include "mtproto/mtp_instance.h"
@@ -74,6 +78,25 @@ constexpr auto kMaxMessages = 4;
 	return (controller && &controller->session() == session)
 		? controller
 		: nullptr;
+}
+
+struct ResolvedGift {
+	QString slug;
+	QString title;
+	int num = 0;
+	std::optional<Data::UniqueGift> unique;
+};
+
+[[nodiscard]] MTP::details::SerializedRequest SerializedCall(
+		const QByteArray &data) {
+	const auto primes = int(data.size() / sizeof(mtpPrime));
+	auto request = MTP::details::SerializedRequest::Prepare(primes);
+	request->resize(request->size() + primes);
+	std::memcpy(
+		request->data() + request->size() - primes,
+		data.constData(),
+		data.size());
+	return request;
 }
 
 [[nodiscard]] QJsonObject Cancelled() {
@@ -312,6 +335,7 @@ void HostApi::vaultWithdraw(
 	}
 	const auto address = wallet.addressFriendly(false);
 	const auto note = params["description"].toString().left(kMaxNote);
+	const auto keepOnProfile = params["keep_on_profile"].toBool();
 	const auto state = std::make_shared<VaultWithdraw>();
 	state->show = controller->uiShow();
 	state->reply = std::move(reply);
@@ -327,102 +351,245 @@ void HostApi::vaultWithdraw(
 			box->closeBox();
 		}
 	};
-	const auto send = [=](
-			const QByteArray &tmpPassword,
-			Fn<void()> done,
-			Fn<void(const MTP::Error &)> fail) {
-		auto full = call;
-		full["tmp_password"] = QString::fromLatin1(tmpPassword.toBase64());
-		const auto encoded = HostTl::EncodeCall(*function, full);
-		const auto primes = int(encoded.data.size() / sizeof(mtpPrime));
-		auto request = MTP::details::SerializedRequest::Prepare(primes);
-		request->resize(request->size() + primes);
-		std::memcpy(
-			request->data() + request->size() - primes,
-			encoded.data.constData(),
-			encoded.data.size());
-		state->sending = true;
-		session->mtp().sendSerialized(
-			MTP::details::GetNextRequestId(),
-			std::move(request),
-			MTP::ResponseHandler{ [=](const MTP::Response &response) {
-				const auto &primes = response.reply;
-				if (!primes.isEmpty() && primes[0] == mtpc_boolTrue) {
-					done();
-				} else {
-					fail(MTP::Error::Local(
-						u"WITHDRAW_FALSE"_q,
-						method + u" returned false"_q));
-				}
-				return true;
-			}, [=](const MTP::Error &error, const MTP::Response &) {
-				fail(error);
-				return true;
-			} },
-			0,
-			0,
-			0);
-	};
-	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
-		state->box = box;
-		box->setTitle(gift
-			? tr::lng_wallet_withdraw_gift_title()
-			: tr::lng_wallet_withdraw_revenue_title());
-		box->addRow(object_ptr<Ui::FlatLabel>(
-			box,
-			tr::lng_wallet_withdraw_request_text(
-				lt_name,
-				rpl::single(tr::bold(QString::fromLatin1(kTeleBoxName))),
-				lt_address,
-				rpl::single(tr::bold(address)),
-				tr::marked),
-			st::boxLabel));
-		if (!note.isEmpty()) {
-			box->addRow(object_ptr<Ui::FlatLabel>(
-				box,
-				tr::lng_wallet_connect_request_note(
-					lt_text,
-					rpl::single(note)),
-				st::boxDividerLabel));
+	const auto show = [=](
+			QJsonObject call,
+			std::shared_ptr<ResolvedGift> resolved) {
+		if (_withdraw != state || !state->reply) {
+			return;
 		}
-		box->addButton(tr::lng_continue(), [=] {
-			if (state->started) {
-				return;
+		const auto send = [=](
+				const QByteArray &tmpPassword,
+				Fn<void()> done,
+				Fn<void(const MTP::Error &)> fail) {
+			auto full = call;
+			full["tmp_password"] = QString::fromLatin1(
+				tmpPassword.toBase64());
+			const auto encoded = HostTl::EncodeCall(*function, full);
+			state->sending = true;
+			session->mtp().sendSerialized(
+				MTP::details::GetNextRequestId(),
+				SerializedCall(encoded.data),
+				MTP::ResponseHandler{ [=](const MTP::Response &response) {
+					const auto &primes = response.reply;
+					if (!primes.isEmpty() && primes[0] == mtpc_boolTrue) {
+						done();
+					} else {
+						fail(MTP::Error::Local(
+							u"WITHDRAW_FALSE"_q,
+							method + u" returned false"_q));
+					}
+					return true;
+				}, [=](const MTP::Error &error, const MTP::Response &) {
+					fail(error);
+					return true;
+				} },
+				0,
+				0,
+				0);
+		};
+		controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+			state->box = box;
+			box->setTitle(resolved
+				? tr::lng_wallet_withdraw_gift_title()
+				: tr::lng_wallet_withdraw_revenue_title());
+			if (resolved) {
+				if (resolved->unique) {
+					box->addRow(
+						object_ptr<Ui::UniqueGiftCoverWidget>(
+							box,
+							rpl::single(Ui::UniqueGiftCover{
+								*resolved->unique,
+							}),
+							Ui::UniqueGiftCoverArgs()),
+						style::margins());
+				}
+				box->addRow(object_ptr<Ui::FlatLabel>(
+					box,
+					rpl::single(tr::bold(u"%1 #%2"_q
+						.arg(resolved->title)
+						.arg(resolved->num))),
+					st::boxLabel));
+				box->addRow(object_ptr<Ui::FlatLabel>(
+					box,
+					tr::lng_wallet_withdraw_to(
+						lt_address,
+						rpl::single(tr::bold(address)),
+						tr::marked),
+					st::boxLabel));
+				box->addRow(object_ptr<Ui::FlatLabel>(
+					box,
+					(keepOnProfile
+						? tr::lng_wallet_withdraw_keep_yes()
+						: tr::lng_wallet_withdraw_keep_no()),
+					st::boxLabel));
+				box->addRow(object_ptr<Ui::FlatLabel>(
+					box,
+					tr::lng_wallet_withdraw_requested(
+						lt_name,
+						rpl::single(QString::fromLatin1(kTeleBoxName))),
+					st::boxDividerLabel));
+			} else {
+				box->addRow(object_ptr<Ui::FlatLabel>(
+					box,
+					tr::lng_wallet_withdraw_request_text(
+						lt_name,
+						rpl::single(tr::bold(
+							QString::fromLatin1(kTeleBoxName))),
+						lt_address,
+						rpl::single(tr::bold(address)),
+						tr::marked),
+					st::boxLabel));
 			}
-			state->started = true;
-			RequestWithGiftPassword(controller, box, {
-				.send = send,
-				.succeeded = [=] {
-					finish(Result(QJsonObject{
-						{ "withdrawn", true },
-						{ "address", address },
-					}));
-				},
-				.failed = [=](const MTP::Error &error) {
-					finish(Error(
-						error.type(),
-						u"Telegram answered %1 %2"_q
-							.arg(error.code())
-							.arg(error.type()),
-						QJsonObject{
-							{ "rpc_code", error.code() },
-							{ "rpc_type", error.type() },
-						}));
-				},
-				.dismissed = [=] {
-					finish(Error(u"declined"_q, u"The user declined"_q));
-				},
+			if (!note.isEmpty()) {
+				box->addRow(object_ptr<Ui::FlatLabel>(
+					box,
+					tr::lng_wallet_connect_request_note(
+						lt_text,
+						rpl::single(note)),
+					st::boxDividerLabel));
+			}
+			box->addButton(tr::lng_continue(), [=] {
+				if (state->started) {
+					return;
+				}
+				state->started = true;
+				RequestWithGiftPassword(controller, box, {
+					.send = send,
+					.succeeded = [=] {
+						auto result = QJsonObject{
+							{ "withdrawn", true },
+							{ "address", address },
+						};
+						if (resolved) {
+							result["slug"] = resolved->slug;
+							result["title"] = resolved->title;
+							result["num"] = resolved->num;
+						}
+						finish(Result(result));
+					},
+					.failed = [=](const MTP::Error &error) {
+						finish(Error(
+							error.type(),
+							u"Telegram answered %1 %2"_q
+								.arg(error.code())
+								.arg(error.type()),
+							QJsonObject{
+								{ "rpc_code", error.code() },
+								{ "rpc_type", error.type() },
+							}));
+					},
+					.dismissed = [=] {
+						finish(Error(
+							u"declined"_q,
+							u"The user declined"_q));
+					},
+				});
 			});
-		});
-		box->addButton(tr::lng_cancel(), [=] {
-			box->closeBox();
-		});
-		box->boxClosing() | rpl::on_next([=] {
-			if (!state->sending) {
-				finish(Error(u"declined"_q, u"The user declined"_q));
+			box->addButton(tr::lng_cancel(), [=] {
+				box->closeBox();
+			});
+			box->boxClosing() | rpl::on_next([=] {
+				if (!state->sending) {
+					finish(Error(u"declined"_q, u"The user declined"_q));
+				}
+			}, box->lifetime());
+		}));
+	};
+	if (!gift) {
+		show(call, nullptr);
+		return;
+	}
+	const auto resolve = HostTl::EncodeCall(
+		*HostTl::FindFunction(u"payments.getSavedStarGift"_q),
+		QJsonObject{ { "stargift", QJsonArray{ params["stargift"] } } });
+	if (!resolve.error.isEmpty()) {
+		finish(InvalidParams(u"stargift: "_q + resolve.error));
+		return;
+	}
+	session->mtp().sendSerialized(
+		MTP::details::GetNextRequestId(),
+		SerializedCall(resolve.data),
+		MTP::ResponseHandler{ [=](const MTP::Response &response) {
+			auto result = MTPpayments_SavedStarGifts();
+			auto from = response.reply.constData();
+			const auto till = from + response.reply.size();
+			if (!result.read(from, till)) {
+				finish(Error(
+					u"no_such_gift"_q,
+					u"Telegram's answer for the gift did not parse"_q));
+				return true;
 			}
-		}, box->lifetime());
-	}));
+			const auto &data = result.data();
+			session->data().processUsers(data.vusers());
+			session->data().processChats(data.vchats());
+			const auto &gifts = data.vgifts().v;
+			if (gifts.isEmpty()
+				|| gifts.front().data().vgift().type()
+					!= mtpc_starGiftUnique) {
+				finish(Error(
+					u"no_such_gift"_q,
+					u"No collectible gift matches stargift"_q));
+				return true;
+			}
+			const auto &saved = gifts.front().data();
+			const auto &unique = saved.vgift().c_starGiftUnique();
+			const auto owner = unique.vowner_id()
+				? peerFromMTP(*unique.vowner_id())
+				: PeerId();
+			if (owner != session->userPeerId()) {
+				finish(Error(
+					u"not_owner"_q,
+					u"The gift does not belong to the active account"_q));
+				return true;
+			} else if (unique.vgift_address()) {
+				finish(Error(
+					u"already_onchain"_q,
+					u"The gift is already on the blockchain"_q));
+				return true;
+			}
+			const auto until = saved.vcan_export_at()
+				? saved.vcan_export_at()->v
+				: TimeId();
+			if (until > base::unixtime::now()) {
+				finish(Error(
+					u"export_not_yet"_q,
+					u"The gift cannot be withdrawn yet"_q,
+					QJsonObject{ { "until", double(until) } }));
+				return true;
+			}
+			auto resolved = std::make_shared<ResolvedGift>();
+			resolved->slug = qs(unique.vslug());
+			resolved->title = qs(unique.vtitle());
+			resolved->num = unique.vnum().v;
+			if (const auto parsed = Api::FromTL(
+					session->user(),
+					gifts.front())) {
+				if (parsed->info.unique) {
+					resolved->unique = *parsed->info.unique;
+				}
+			}
+			auto withdraw = call;
+			withdraw["stargift"] = QJsonObject{
+				{ "_", u"inputSavedStarGiftSlug"_q },
+				{ "slug", resolved->slug },
+			};
+			show(withdraw, resolved);
+			return true;
+		}, [=](const MTP::Error &error, const MTP::Response &) {
+			finish(Error(
+				error.type(),
+				u"Telegram answered %1 %2"_q
+					.arg(error.code())
+					.arg(error.type()),
+				QJsonObject{
+					{ "rpc_code", error.code() },
+					{ "rpc_type", error.type() },
+				}));
+			return true;
+		} },
+		0,
+		0,
+		0);
 }
 
 QJsonObject HostApi::vaultCancel() {
