@@ -1,3 +1,7 @@
+7.5.1z (19.12.26)
+
+- Gift withdrawal to a TON wallet now goes only through TeleBox, which always asks you to confirm in Tlgrm; the client's own MCP tool for it is removed.
+
 7.5.1y (15.12.26)
 
 - Withdrawing a gift to your TON wallet: the confirmation shows the gift itself (cover, title and number), refuses a gift you can't withdraw before asking for your password, and withdraws exactly the gift shown.
