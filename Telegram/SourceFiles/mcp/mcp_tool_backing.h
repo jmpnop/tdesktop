@@ -473,7 +473,6 @@ inline constexpr std::array kToolBackings = std::to_array<ToolBackingEntry>({
 	{"use_quick_reply",               Backing::Mtproto },
 	{"vote_poll",                     Backing::Mtproto },
 	{"withdraw_earnings",             Backing::Unimplemented },
-	{"withdraw_gift_onchain",         Backing::Mtproto },
 });
 
 // Backing recorded for `name`, or Unimplemented when the name is unknown --

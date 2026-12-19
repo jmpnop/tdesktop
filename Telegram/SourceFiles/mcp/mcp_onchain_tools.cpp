@@ -3,7 +3,8 @@
 // Buying, listing, repricing and offering on-chain gifts ends in a TON
 // transaction the local wallet signs behind the vault unlock, so those stay
 // in the app. What is here needs no wallet key: reading sale state, declining
-// an offer, and the two moves Telegram gates on the temporary 2FA password.
+// an offer, and the wallet withdrawal Telegram gates on the temporary 2FA
+// password.
 //
 // For license and copyright information please follow this link:
 // https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -128,62 +129,6 @@ QJsonObject Server::toolDeclineOnchainGiftOffer(const QJsonObject &args) {
 			fail(error.type());
 		}).send();
 	});
-}
-
-QJsonObject Server::toolWithdrawGiftOnchain(const QJsonObject &args) {
-	if (!_session) {
-		return toolError("No active session");
-	}
-	const auto slug = args.value("slug").toString();
-	const auto msgId = args.value("msg_id").toInt();
-	if (slug.isEmpty() && msgId <= 0) {
-		return toolError("Pass slug or msg_id of a unique gift you own");
-	}
-	const auto keep = args.value("keep_on_profile").toBool(true);
-	const auto password = _session->validTmpPassword();
-	auto preview = QJsonObject{
-		{ "slug", slug },
-		{ "msg_id", msgId },
-		{ "keep_on_profile", keep },
-		{ "tmp_password_cached", !password.isEmpty() },
-	};
-	if (password.isEmpty()) {
-		auto error = toolError(kTmpPasswordMissing);
-		error["request"] = preview;
-		return error;
-	}
-	if (!args.value("confirm").toBool(false)) {
-		return QJsonObject{
-			{ "success", true },
-			{ "withdrawn", false },
-			{ "request", preview },
-			{ "next_step", "Nothing was sent. Call again with confirm: true "
-				"to move this gift to the TON blockchain." },
-		};
-	}
-	using Flag = MTPpayments_WithdrawStarGift::Flag;
-	const auto input = (msgId > 0)
-		? MTP_inputSavedStarGiftUser(MTP_int(msgId))
-		: MTP_inputSavedStarGiftSlug(MTP_string(slug));
-	const auto session = _session;
-	return awaitMtp([&](auto done, auto fail) {
-		session->api().request(MTPpayments_WithdrawStarGift(
-			MTP_flags(keep ? Flag::f_keep_on_profile : Flag()),
-			input,
-			MTP_bytes(password)
-		)).done([=](const MTPBool &result) {
-			done(QJsonObject{
-				{ "success", mtpIsTrue(result) },
-				{ "withdrawn", mtpIsTrue(result) },
-				{ "request", preview },
-			});
-		}).fail([=](const MTP::Error &error) {
-			if (error.type().startsWith(u"PASSWORD_"_q)) {
-				session->dropTmpPassword(password);
-			}
-			fail(error.type());
-		}).send();
-	}, 30000);
 }
 
 QJsonObject Server::withdrawEarningsToWallet(const QJsonObject &args) {

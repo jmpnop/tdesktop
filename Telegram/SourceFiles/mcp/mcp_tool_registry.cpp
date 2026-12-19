@@ -4494,12 +4494,6 @@ void Server::registerTools() {
 			{"offer_msg_id", QJsonObject{{"type", "integer"}, {"description", "Id of the offer service message in the chat with the buyer"}}},
 			{"confirm", QJsonObject{{"type", "boolean"}, {"description", "Actually decline; otherwise only previews"}, {"default", false}}}
 		}}, {"required", QJsonArray{"offer_msg_id"}}}},
-		Tool{"withdraw_gift_onchain", "Move one of your unique gifts onto the TON blockchain. Uses the temporary 2FA password the app caches for about 10 minutes after the 2FA password is entered there; without one it refuses. Previews unless confirm: true.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
-			{"slug", QJsonObject{{"type", "string"}, {"description", "Slug of the unique gift. Use this or msg_id."}}},
-			{"msg_id", QJsonObject{{"type", "integer"}, {"description", "Message id of the saved gift. Use this or slug."}}},
-			{"keep_on_profile", QJsonObject{{"type", "boolean"}, {"description", "Keep showing the gift on your profile"}, {"default", true}}},
-			{"confirm", QJsonObject{{"type", "boolean"}, {"description", "Actually withdraw; otherwise only previews"}, {"default", false}}}
-		}}}},
 		Tool{"list_transcription_models", "List the on-device speech transcription models Telegram offers: each model's file, size, languages and version.", QJsonObject{{"type", "object"}, {"properties", QJsonObject{
 			{"version", QJsonObject{{"type", "integer"}, {"description", "Model version this client already has; 0 for all"}, {"default", 0}}}
 		}}}},

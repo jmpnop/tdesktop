@@ -279,7 +279,6 @@ private:
 	QJsonObject toolListTopics(const QJsonObject &args);
 	QJsonObject toolListOnchainGifts(const QJsonObject &args);
 	QJsonObject toolDeclineOnchainGiftOffer(const QJsonObject &args);
-	QJsonObject toolWithdrawGiftOnchain(const QJsonObject &args);
 	QJsonObject toolListTranscriptionModels(const QJsonObject &args);
 	QJsonObject toolInviteUsersToBot(const QJsonObject &args);
 	QJsonObject toolSetChatAiStyle(const QJsonObject &args);
