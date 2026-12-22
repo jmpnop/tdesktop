@@ -86,6 +86,7 @@ QJsonObject Server::toolGetNewsFeed(const QJsonObject &args) {
 		session->api().request(MTPfeed_GetFeed(
 			MTP_flags(offset ? Flag::f_offset_position : Flag()),
 			MTP_int(kAddedFeedFilterId),
+			MTPFeedSourcesSettings(),
 			offset.value_or(MTPFeedPosition()),
 			MTP_int(0), // add_offset
 			MTP_int(limit),

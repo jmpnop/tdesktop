@@ -2536,7 +2536,11 @@ QJsonObject Server::toolSendRichMessage(const QJsonObject &args) {
 	}
 	auto action = BuildSendAction(
 		history, peer, replyToId, silent, scheduleDate);
-	_session->api().sendRichMessage(page, *serialized.value, std::move(action));
+	_session->api().sendRichMessage(
+		page,
+		Iv::FlattenRichPageSummary(page),
+		*serialized.value,
+		std::move(action));
 
 	QJsonObject result;
 	result["success"] = true;
