@@ -76,4 +76,24 @@ std::optional<NotifySettingsCall> ReadNotifySettingsCall(
 	};
 }
 
+std::optional<MTPFeedSettings> ReadFeedSettingsResult(
+		const QString &method,
+		const QByteArray &reply) {
+	const auto returnsSettings = (method == QLatin1String("feed.getSettings"))
+		|| (method == QLatin1String("feed.setSelectedTab"))
+		|| (method == QLatin1String("feed.setExpandedView"))
+		|| (method == QLatin1String("feed.setForYouSettings"));
+	if (!returnsSettings) {
+		return std::nullopt;
+	}
+	const auto primes = reinterpret_cast<const mtpPrime*>(reply.constData());
+	auto from = primes;
+	const auto end = primes + reply.size() / sizeof(mtpPrime);
+	auto settings = MTPFeedSettings();
+	if (!settings.read(from, end) || from != end) {
+		return std::nullopt;
+	}
+	return settings;
+}
+
 } // namespace MCP::Host

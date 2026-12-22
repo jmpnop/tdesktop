@@ -537,6 +537,69 @@ void TestNotifySettingsCall() {
 		"a foreign call is ignored");
 }
 
+void TestFeedSettingsSync() {
+	const auto function = MCP::HostTl::FindFunction(
+		u"feed.setForYouSettings"_q);
+	Check(function != nullptr, "feed.setForYouSettings is in the table");
+	if (!function) {
+		return;
+	}
+	const auto call = MCP::HostTl::EncodeCall(*function, Json(R"({
+		"translate_to_lang": "de", "do_not_translate_langs": ["en", "ru"]
+	})"));
+	using CallFlag = MTPfeed_SetForYouSettings::Flag;
+	Check(call.error.isEmpty()
+		&& call.resultType == u"FeedSettings"_q
+		&& call.data == Typed(MTPfeed_SetForYouSettings(
+			MTP_flags(CallFlag::f_translate_to_lang
+				| CallFlag::f_do_not_translate_langs),
+			MTP_string("de"),
+			MTP_vector<MTPstring>({ MTP_string("en"), MTP_string("ru") }))),
+		"setForYouSettings JSON encodes like the generated serializer");
+
+	using Flag = MTPDfeedSettings::Flag;
+	const auto reply = Typed(MTPFeedSettings(MTP_feedSettings(
+		MTP_flags(Flag::f_open_added
+			| Flag::f_for_you_translate_to_lang
+			| Flag::f_for_you_do_not_translate_langs),
+		MTP_vector<MTPint>({ MTP_int(3) }),
+		MTP_string("de"),
+		MTP_vector<MTPstring>({ MTP_string("en"), MTP_string("ru") }))));
+	const auto applied = MCP::Host::ReadFeedSettingsResult(
+		u"feed.setForYouSettings"_q,
+		reply);
+	Check(applied.has_value(), "the setForYouSettings result is applied");
+	if (applied) {
+		const auto &data = applied->data();
+		Check(data.is_open_added()
+			&& !data.is_expanded_view()
+			&& data.vfilter_ids().v.size() == 1
+			&& data.vfor_you_translate_to_lang()
+			&& data.vfor_you_translate_to_lang()->v == QByteArray("de")
+			&& data.vfor_you_do_not_translate_langs()
+			&& data.vfor_you_do_not_translate_langs()->v.size() == 2,
+			"the applied settings carry what Telegram answered");
+	}
+	const auto decoded = MCP::HostTl::Decode(reply, u"FeedSettings"_q);
+	Check(decoded.error.isEmpty()
+		&& decoded.value.toObject()["for_you_translate_to_lang"].toString()
+			== u"de"_q,
+		"TeleBox sees the same settings as JSON");
+	for (const auto &method : {
+			u"feed.getSettings"_q,
+			u"feed.setSelectedTab"_q,
+			u"feed.setExpandedView"_q }) {
+		Check(MCP::Host::ReadFeedSettingsResult(method, reply).has_value(),
+			"every FeedSettings method is applied");
+	}
+	Check(!MCP::Host::ReadFeedSettingsResult(u"feed.translatePosts"_q, reply),
+		"another method's result is never applied");
+	Check(!MCP::Host::ReadFeedSettingsResult(
+			u"feed.getSettings"_q,
+			reply.left(reply.size() - 4)),
+		"a truncated result is never applied");
+}
+
 } // namespace
 
 int main() {
@@ -552,6 +615,7 @@ int main() {
 	TestRichMessage();
 	TestUploadedInputFile();
 	TestNotifySettingsCall();
+	TestFeedSettingsSync();
 	std::printf("host tl: %d checks, %d failed\n", Checks, Failures);
 	return Failures ? 1 : 0;
 }

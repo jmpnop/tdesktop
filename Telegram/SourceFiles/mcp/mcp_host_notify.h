@@ -19,4 +19,8 @@ struct NotifySettingsCall {
 [[nodiscard]] std::optional<NotifySettingsCall> ReadNotifySettingsCall(
 	const QByteArray &call);
 
+[[nodiscard]] std::optional<MTPFeedSettings> ReadFeedSettingsResult(
+	const QString &method,
+	const QByteArray &reply);
+
 } // namespace MCP::Host

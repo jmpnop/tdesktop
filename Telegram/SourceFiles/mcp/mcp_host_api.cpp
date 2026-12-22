@@ -12,6 +12,7 @@
 
 #include "mcp/mcp_host_tl.h"
 #include "mcp/mcp_server.h"
+#include "api/api_news_settings.h"
 #include "api/api_updates.h"
 #include "apiwrap.h"
 #include "core/application.h"
@@ -419,6 +420,10 @@ void SendInvoke(
 			if (updates.read(from, from + response.reply.size())) {
 				session->api().applyUpdates(updates);
 			}
+		} else if (const auto feed = Host::ReadFeedSettingsResult(
+				method,
+				bytes)) {
+			session->api().newsSettings().apply(*feed);
 		} else if (method == u"account.updateNotifySettings"_q
 			&& !response.reply.isEmpty()
 			&& response.reply[0] == mtpc_boolTrue) {
