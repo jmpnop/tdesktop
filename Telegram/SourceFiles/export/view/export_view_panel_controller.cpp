@@ -26,7 +26,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_channel.h"
 #include "base/platform/base_platform_info.h"
 #include "base/unixtime.h"
-#include "base/qt/qt_common_adapters.h"
 #include "boxes/abstract_box.h" // Ui::show().
 #include "styles/style_export.h"
 #include "styles/style_layers.h"
@@ -461,6 +460,7 @@ rpl::producer<> PanelController::stopRequests() const {
 
 void PanelController::fillParams(const PasswordCheckState &state) {
 	_settings->singlePeer = state.singlePeer;
+	_settings->singleTopicRootId = state.singleTopicRootId;
 }
 
 void PanelController::updateState(State &&state) {
