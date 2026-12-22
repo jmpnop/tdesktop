@@ -1,3 +1,7 @@
+7.5.4a (22.12.26)
+
+- Rebase onto Telegram Desktop 7.5.4.
+
 7.5.4 (22.12.26)
 
 - Select several chats in the list to archive, mute or delete together.
