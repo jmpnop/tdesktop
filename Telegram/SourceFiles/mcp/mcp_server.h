@@ -842,23 +842,31 @@ private:
 	// success with empty fields.
 	template <typename Send>
 	QJsonObject awaitMtp(Send &&send, int timeoutMs = 15000) {
-		auto result = QJsonObject();
-		auto finished = false;
-		auto loop = QEventLoop();
-		const auto done = [&](QJsonObject value) {
-			if (finished) return;
-			result = std::move(value);
-			finished = true;
-			loop.quit();
+		struct State {
+			QJsonObject result;
+			bool finished = false;
+			QEventLoop *loop = nullptr;
 		};
-		const auto fail = [&](const QString &error) {
-			if (finished) return;
-			result = toolError(error);
-			finished = true;
-			loop.quit();
+		const auto state = std::make_shared<State>();
+		auto &result = state->result;
+		auto &finished = state->finished;
+		auto loop = QEventLoop();
+		state->loop = &loop;
+		const auto done = [state](QJsonObject value) {
+			if (state->finished) return;
+			state->result = std::move(value);
+			state->finished = true;
+			state->loop->quit();
+		};
+		const auto fail = [state, this](const QString &error) {
+			if (state->finished) return;
+			state->result = toolError(error);
+			state->finished = true;
+			state->loop->quit();
 		};
 		send(done, fail);
 		if (finished) {
+			state->loop = nullptr;
 			return result;
 		}
 		auto timer = QTimer();
@@ -898,6 +906,7 @@ private:
 		const auto alive = QPointer<Server>(this);
 		const auto session = _session;
 		loop.exec(QEventLoop::ExcludeUserInputEvents);
+		state->loop = nullptr;
 		if (!alive) {
 			// The Server was destroyed during the wait. Its fields, including
 			// anything `result` was built from, are gone; return a value that
