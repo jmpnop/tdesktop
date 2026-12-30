@@ -1,3 +1,8 @@
+7.5.4b (30.12.26)
+
+- Fix a crash when Telegram answered a request after a 15-second timeout and the same call was retried.
+- get_chat_history shows document file names and pages at most 100 messages, Telegram's limit.
+
 7.5.4a (22.12.26)
 
 - Rebase onto Telegram Desktop 7.5.4.
