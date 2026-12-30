@@ -247,6 +247,7 @@ ControllerObject::ControllerObject(
 	state.requesting = false;
 	state.singlePeer = peer;
 	state.singleTopicRootId = _topicRootId;
+	state.singleTopicTitle = _topicTitle;
 	setState(std::move(state));
 }
 
@@ -702,6 +703,9 @@ void ControllerObject::exportNextDialog() {
 						dialog->name);
 				}
 			}
+			if (progress.messagesCountUnknown) {
+				_messagesCount = 0;
+			}
 			setState(stateDialogs(progress));
 			return true;
 		}, [=](Data::MessagesSlice &&result) {
@@ -713,7 +717,7 @@ void ControllerObject::exportNextDialog() {
 			}
 			_messagesWritten += result.list.size();
 			// Update total from live API count (initial estimate can be stale)
-			if (result.serverCount > 0) {
+			if (result.serverCount > 0 && !_settings.hasDateLimits()) {
 				const auto adjusted = result.serverCount
 					+ _messagesSkipped;
 				if (adjusted > _messagesCount) {
@@ -865,10 +869,10 @@ void ControllerObject::fillMessagesState(
 		: (dialog->type == Data::DialogInfo::Type::VerifyCodes)
 		? ProcessingState::EntityType::VerifyCodes
 		: ProcessingState::EntityType::Chat;
-	result.itemIndex = std::min(
-		_messagesWritten + progress.itemIndex,
-		_messagesCount);
-	result.itemCount = std::max(_messagesCount, _messagesWritten);
+	result.itemIndex = _messagesWritten + progress.itemIndex;
+	result.itemCount = (_messagesCount > 0)
+		? std::max(_messagesCount, result.itemIndex)
+		: 0;
 	result.itemSkipped = _messagesSkipped;
 	result.bytesRandomId = progress.randomId;
 	if (!progress.path.isEmpty()) {
@@ -927,7 +931,8 @@ void ControllerObject::exportTopic() {
 			}
 			_messagesWritten += slice.list.size();
 			if (slice.serverCount > 0
-				&& slice.serverCount > _messagesCount) {
+				&& slice.serverCount > _messagesCount
+				&& !_settings.hasDateLimits()) {
 				_messagesCount = slice.serverCount;
 			}
 			_settings.singlePeerResumeSkipCount = _messagesWritten;
@@ -958,10 +963,10 @@ ProcessingState ControllerObject::stateTopic(
 		result.entityName = _topicTitle;
 		result.entityIndex = 0;
 		result.entityCount = 1;
-		result.itemIndex = std::min(
-			_messagesWritten + progress.itemIndex,
-			_messagesCount);
-		result.itemCount = std::max(_messagesCount, _messagesWritten);
+		result.itemIndex = _messagesWritten + progress.itemIndex;
+		result.itemCount = _settings.hasDateLimits()
+			? 0
+			: std::max(_messagesCount, result.itemIndex);
 		result.bytesRandomId = progress.randomId;
 		if (!progress.path.isEmpty()) {
 			const auto last = progress.path.lastIndexOf('/');

@@ -38,9 +38,7 @@ namespace {
 
 constexpr auto kMegabyte = int64(1024) * 1024;
 
-[[nodiscard]] PeerId ReadPeerId(
-		not_null<Main::Session*> session,
-		const MTPInputPeer &data) {
+[[nodiscard]] PeerId ReadPeerId(PeerId self, const MTPInputPeer &data) {
 	return data.match([](const MTPDinputPeerUser &data) {
 		return peerFromUser(data.vuser_id().v);
 	}, [](const MTPDinputPeerUserFromMessage &data) {
@@ -52,7 +50,7 @@ constexpr auto kMegabyte = int64(1024) * 1024;
 	}, [](const MTPDinputPeerChannelFromMessage &data) {
 		return peerFromChannel(data.vchannel_id().v);
 	}, [&](const MTPDinputPeerSelf &data) {
-		return session->userPeerId();
+		return self;
 	}, [](const MTPDinputPeerEmpty &data) {
 		return PeerId(0);
 	});
@@ -172,6 +170,32 @@ void ChooseFormatBox(
 
 } // namespace
 
+void SetExportTarget(
+		Settings &settings,
+		const PasswordCheckState &state,
+		PeerId self) {
+	const auto previous = ReadPeerId(self, settings.singlePeer);
+	if (previous != ReadPeerId(self, state.singlePeer)
+		|| settings.singleTopicRootId != state.singleTopicRootId) {
+		settings.singlePeerFrom = settings.singlePeerTill = 0;
+	}
+	settings.singlePeer = state.singlePeer;
+	settings.singleTopicRootId = state.singleTopicRootId;
+	settings.singleTopicTitle = state.singleTopicTitle;
+}
+
+QDateTime WithExportTime(QDateTime date, TimeId seconds) {
+	Expects(seconds >= 0 && seconds < 86400);
+
+	const auto time = QTime(0, 0).addSecs(seconds);
+	const auto sameOffset = date.addSecs(date.time().secsTo(time));
+	if (sameOffset.date() == date.date() && sameOffset.time() == time) {
+		return sameOffset;
+	}
+	date.setTime(time);
+	return date;
+}
+
 int64 SizeLimitByIndex(int index) {
 	Expects(index >= 0 && index < kSizeValueCount);
 
@@ -204,7 +228,7 @@ SettingsWidget::SettingsWidget(
 	Settings data)
 : RpWidget(parent)
 , _session(session)
-, _singlePeerId(ReadPeerId(session, data.singlePeer))
+, _singlePeerId(ReadPeerId(session->userPeerId(), data.singlePeer))
 , _internal_data(std::move(data)) {
 	ResolveSettings(session, _internal_data);
 	setupContent();
@@ -292,6 +316,7 @@ void SettingsWidget::setupFullExportOptions(
 		container,
 		tr::lng_export_option_public_channels(tr::now),
 		Type::PublicChannels);
+	addLimitsLabel(container);
 }
 
 void SettingsWidget::setupMediaOptions(
@@ -601,51 +626,27 @@ void SettingsWidget::addLimitsLabel(
 		std::move(tillTimeLink)
 	) | rpl::map(concat);
 
-	auto text = rpl::single(
-		Ui::Text::Link(
-			tr::lng_export_limits(tr::now, lt_from, QString(), lt_till, QString()),
-			QString())
-	) | rpl::then(rpl::combine(
+	auto datesText = tr::lng_export_limits(
+		lt_from,
 		std::move(fromLink),
+		lt_till,
 		std::move(tillLink),
-		tr::marked
-	) | rpl::after_next([=] {
-		container->resizeToWidth(container->width());
-	}));
+		tr::marked);
 
 	const auto label = container->add(
 		object_ptr<Ui::FlatLabel>(
 			container,
-			std::move(text),
-			st::exportLocationLabel),
-		st::exportLocationPadding);
+			std::move(datesText),
+			st::boxLabel),
+		st::exportLimitsPadding,
+		style::al_justify);
 
-	// The panel widens itself so the whole date range fits on one line.
-	label->widthValue(
-	) | rpl::on_next([=](int) {
-		const auto textWidth = label->textMaxWidth();
-		const auto padding = st::exportLocationPadding.left()
-			+ st::exportLocationPadding.right();
-		_desiredWidth = std::max(_desiredWidth.current(), textWidth + padding);
-	}, label->lifetime());
-
-	const auto removeTime = [](TimeId dateTime) {
-		return base::unixtime::serialize(
-			QDateTime(
-				base::unixtime::parse(dateTime).date(),
-				QTime()));
-	};
-
-	const auto editTimeLimit = [=](Fn<TimeId()> now, Fn<void(TimeId)> done) {
+	const auto editTimeLimit = [=](TimeId current, Fn<void(TimeId)> done) {
+		const auto date = base::unixtime::parse(current);
 		_showBoxCallback(Box([=](not_null<Ui::GenericBox*> box) {
 			auto result = Ui::ChooseTimeWidget(
 				box->verticalLayout(),
-				[&] {
-					const auto time = base::unixtime::parse(now()).time();
-					return time.hour() * 3600
-						+ time.minute() * 60
-						+ time.second();
-				}(),
+				QTime(0, 0).secsTo(date.time()),
 				true);
 			const auto widget = box->addRow(std::move(result.widget));
 			const auto toSave = widget->lifetime().make_state<TimeId>(0);
@@ -655,7 +656,8 @@ void SettingsWidget::addLimitsLabel(
 				*toSave = t;
 			}, box->lifetime());
 			box->addButton(tr::lng_settings_save(), [=] {
-				done(*toSave);
+				const auto value = WithExportTime(date, *toSave);
+				done(base::unixtime::serialize(value));
 				box->closeBox();
 			});
 			box->addButton(tr::lng_cancel(), [=] {
@@ -667,81 +669,40 @@ void SettingsWidget::addLimitsLabel(
 
 	constexpr auto kOffset = 600;
 
+	const auto setFrom = [=](TimeId limit) {
+		changeData([&](Settings &settings) {
+			const auto till = settings.singlePeerTill;
+			settings.singlePeerFrom = (till && limit >= till)
+				? (till - kOffset)
+				: limit;
+		});
+	};
+	const auto setTill = [=](TimeId limit) {
+		changeData([&](Settings &settings) {
+			const auto from = settings.singlePeerFrom;
+			settings.singlePeerTill = (limit && limit <= from)
+				? (from + kOffset)
+				: limit;
+		});
+	};
 	label->overrideLinkClickHandler([=](const QString &url) {
+		const auto from = readData().singlePeerFrom;
+		const auto till = readData().singlePeerTill;
 		if (url == u"internal:edit_from"_q) {
-			const auto done = [=](TimeId limit) {
-				changeData([&](Settings &settings) {
-					settings.singlePeerFrom = limit;
-				});
-			};
 			editDateLimit(
-				readData().singlePeerFrom,
+				from,
 				0,
-				readData().singlePeerTill,
+				till,
 				tr::lng_export_from_beginning(),
-				done);
+				setFrom);
 		} else if (url == u"internal:edit_from_time"_q) {
-			const auto now = [=] {
-				auto result = TimeId(0);
-				changeData([&](Settings &settings) {
-					result = settings.singlePeerFrom;
-				});
-				return result;
-			};
-			const auto done = [=](TimeId time) {
-				changeData([&](Settings &settings) {
-					const auto result = time
-						+ removeTime(settings.singlePeerFrom);
-					if (result >= settings.singlePeerTill
-							&& settings.singlePeerTill) {
-						settings.singlePeerFrom = settings.singlePeerTill
-							- kOffset;
-					} else {
-						settings.singlePeerFrom = result;
-					}
-				});
-			};
-			editTimeLimit(now, done);
+			editTimeLimit(from, setFrom);
 		} else if (url == u"internal:edit_till"_q) {
-			const auto done = [=](TimeId limit) {
-				changeData([&](Settings &settings) {
-					if (limit <= settings.singlePeerFrom
-							&& settings.singlePeerFrom) {
-						settings.singlePeerTill = settings.singlePeerFrom
-							+ kOffset;
-					} else {
-						settings.singlePeerTill = limit;
-					}
-				});
-			};
-			editDateLimit(
-				readData().singlePeerTill,
-				readData().singlePeerFrom,
-				0,
-				tr::lng_export_till_end(),
-				done);
+			editDateLimit(till, from, 0, tr::lng_export_till_end(), setTill);
 		} else if (url == u"internal:edit_till_time"_q) {
-			const auto now = [=] {
-				auto result = TimeId(0);
-				changeData([&](Settings &settings) {
-					result = settings.singlePeerTill;
-				});
-				return result;
-			};
-			const auto done = [=](TimeId time) {
-				changeData([&](Settings &settings) {
-					const auto result = time
-						+ removeTime(settings.singlePeerTill);
-					if (result <= settings.singlePeerFrom
-							&& settings.singlePeerFrom) {
-						settings.singlePeerTill = settings.singlePeerFrom
-							+ kOffset;
-					} else {
-						settings.singlePeerTill = result;
-					}
-				});
-			};
-			editTimeLimit(now, done);
+			editTimeLimit(till, setTill);
+		} else {
+			Unexpected("Click handler URL in export limits edit.");
 		}
 	});
 }
