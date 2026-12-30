@@ -49,6 +49,7 @@ public:
 	[[nodiscard]] rpl::producer<bool> isIdleValue() const;
 	[[nodiscard]] bool simRestricted() const;
 	[[nodiscard]] rpl::producer<bool> simRestrictionChanges() const;
+	[[nodiscard]] rpl::producer<MTPUpdate> transcriptionUpdates() const;
 	void checkIdleFinish(crl::time lastNonIdleTime = 0);
 	bool lastWasOnline() const;
 	crl::time lastSetOnline() const;
@@ -233,6 +234,7 @@ private:
 	rpl::variable<bool> _isIdle = false;
 
 	rpl::variable<bool> _simRestricted = false;
+	rpl::event_stream<MTPUpdate> _transcriptionUpdates;
 	mtpRequestId _simBindRequestId = 0;
 	bool _firstSimClear = true;
 	bool _stateRefused = false;

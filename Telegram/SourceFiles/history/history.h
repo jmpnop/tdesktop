@@ -159,6 +159,7 @@ public:
 	void destroyMessagesBySublist(
 		not_null<PeerData*> sublistPeer,
 		MsgId tillId = 0);
+	void destroyMessagesUpTo(MsgId maxId, MsgId topMsgId);
 
 	void unpinMessagesFor(MsgId topicRootId, PeerId monoforumPeerId);
 

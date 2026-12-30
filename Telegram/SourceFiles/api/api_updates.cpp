@@ -1194,6 +1194,10 @@ rpl::producer<bool> Updates::simRestrictionChanges() const {
 	return _simRestricted.changes();
 }
 
+rpl::producer<MTPUpdate> Updates::transcriptionUpdates() const {
+	return _transcriptionUpdates.events();
+}
+
 void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 	if (!lastNonIdleTime) {
 		lastNonIdleTime = Core::App().lastNonIdleTime();
@@ -1710,6 +1714,16 @@ void Updates::applyUpdateNoPtsCheck(const MTPUpdate &update) {
 			d.vmessages().v);
 	} break;
 
+	case mtpc_updateDeleteMessagesUpTo: {
+		const auto &d = update.c_updateDeleteMessagesUpTo();
+		const auto peerId = peerFromMTP(d.vpeer());
+		if (const auto history = _session->data().historyLoaded(peerId)) {
+			history->destroyMessagesUpTo(
+				d.vmax_id().v,
+				d.vtop_msg_id().value_or_empty());
+		}
+	} break;
+
 	case mtpc_updatePinnedMessages: {
 		const auto &d = update.c_updatePinnedMessages();
 		const auto peerId = peerFromMTP(d.vpeer());
@@ -2166,6 +2180,24 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 		if (channel && !_handlingChannelDifference) {
 			if (channel->ptsRequesting()) { // skip global updates while getting channel difference
 				MTP_LOG(0, ("Skipping delete channel messages because getting the difference."));
+				return;
+			}
+			channel->ptsUpdateAndApply(d.vpts().v, d.vpts_count().v, update);
+		} else {
+			applyUpdateNoPtsCheck(update);
+		}
+	} break;
+
+	case mtpc_updateDeleteMessagesUpTo: {
+		const auto &d = update.c_updateDeleteMessagesUpTo();
+		const auto peerId = peerFromMTP(d.vpeer());
+		const auto channel = peerIsChannel(peerId)
+			? session().data().channelLoaded(peerToChannel(peerId))
+			: nullptr;
+		if (!peerIsChannel(peerId)) {
+			updateAndApply(d.vpts().v, d.vpts_count().v, update);
+		} else if (channel && !_handlingChannelDifference) {
+			if (channel->ptsRequesting()) {
 				return;
 			}
 			channel->ptsUpdateAndApply(d.vpts().v, d.vpts_count().v, update);
@@ -3191,6 +3223,11 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 	case mtpc_updateTranscribedAudio: {
 		const auto &data = update.c_updateTranscribedAudio();
 		_session->api().transcribes().apply(data);
+		_transcriptionUpdates.fire_copy(update);
+	} break;
+
+	case mtpc_updateTranscribedAudioFile: {
+		_transcriptionUpdates.fire_copy(update);
 	} break;
 
 	case mtpc_updateStory: {

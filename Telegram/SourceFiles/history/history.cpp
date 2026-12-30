@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "calls/calls_instance.h"
 #include "core/application.h"
 #include "core/ui_integration.h"
+#include "data/data_delete_up_to.h"
 #include "data/business/data_shortcut_messages.h"
 #include "data/components/credits.h"
 #include "data/components/scheduled_messages.h"
@@ -803,6 +804,29 @@ void History::destroyMessagesByTopic(MsgId topicRootId) {
 	toDestroy.reserve(_items.size());
 	for (const auto &message : _items) {
 		if (message->topicRootId() == topicRootId) {
+			toDestroy.push_back(message.get());
+		}
+	}
+	const auto removal = Data::ItemRemovalScope(
+		Data::ItemRemovalReason::Range);
+	if (!toDestroy.empty()) {
+		owner().notifyItemsAboutToBeDestroyed(toDestroy);
+	}
+	for (const auto &item : toDestroy) {
+		item->destroy();
+	}
+}
+
+void History::destroyMessagesUpTo(MsgId maxId, MsgId topMsgId) {
+	auto toDestroy = std::vector<not_null<HistoryItem*>>();
+	toDestroy.reserve(_items.size());
+	for (const auto &message : _items) {
+		if (message->isRegular()
+			&& Data::DeletedUpTo(
+				message->id.bare,
+				message->topicRootId().bare,
+				maxId.bare,
+				topMsgId.bare)) {
 			toDestroy.push_back(message.get());
 		}
 	}
