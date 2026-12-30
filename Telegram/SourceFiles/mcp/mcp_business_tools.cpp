@@ -1324,7 +1324,8 @@ QJsonObject Server::toolSendVoiceReply(const QJsonObject &args) {
 		waveform,
 		durationMs,
 		false,
-		nullptr, // no video source
+		Api::RoundVideoSource(), // no video source
+		rpl::producer<HistoryTranscription>(),
 		action);
 
 	result["success"] = true;
@@ -1496,7 +1497,8 @@ QJsonObject Server::toolSendVideoReply(const QJsonObject &args) {
 		waveform,               // VoiceWaveform
 		crl::time(durationMs),  // duration in ms
 		true,                   // video = true (round video note!)
-		nullptr,                // already encoded, no video source
+		Api::RoundVideoSource(), // already encoded, no video source
+		rpl::producer<HistoryTranscription>(),
 		action);
 
 	result["success"] = true;

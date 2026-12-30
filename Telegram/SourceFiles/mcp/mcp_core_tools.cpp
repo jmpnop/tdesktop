@@ -1180,6 +1180,7 @@ QJsonObject Server::sendInputMedia(
 			replyTo,
 			media,
 			MTP_string(QString()), // message: no caption for these media types
+			MTPVector<MTPTranscriptionTimestamp>(),
 			MTP_long(randomId),
 			MTPReplyMarkup(),
 			MTPVector<MTPMessageEntity>(), // entities

@@ -66,7 +66,7 @@ QJsonObject Server::toolEditMessage(const QJsonObject &args) {
 			// Failure callback
 			qWarning() << "MCP: Edit message failed:" << error;
 		},
-		false  // not spoilered
+		Api::MediaEdit()
 	);
 
 	result["success"] = true;

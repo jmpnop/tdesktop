@@ -303,7 +303,8 @@ QJsonObject Server::toolUpdateProfilePhone(const QJsonObject &args) {
 					MTP_flags(0),
 					MTPVector<MTPbytes>(),
 					MTPstring(),
-					MTPBool())
+					MTPBool(),
+					MTPInputSimStatus())
 			)).done([=](const MTPauth_SentCode &result) {
 				QJsonObject value;
 				result.match([&](const MTPDauth_sentCode &data) {
@@ -733,11 +734,7 @@ QJsonObject Server::toolTerminateSession(const QJsonObject &args) {
 	}
 
 	// Request session termination
-	_session->api().authorizations().requestTerminate(
-		[](const MTPBool &) { /* success */ },
-		[](const MTP::Error &) { /* fail */ },
-		static_cast<uint64>(hash)
-	);
+	_session->api().authorizations().requestTerminate(uint64(hash));
 
 	return QJsonObject{
 		{"session_hash", QString::number(hash)},

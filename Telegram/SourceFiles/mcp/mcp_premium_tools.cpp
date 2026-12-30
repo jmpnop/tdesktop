@@ -220,7 +220,8 @@ QJsonObject Server::toolTranslateMessage(const QJsonObject &args) {
 			MTP_vector<MTPint>(1, MTP_int(int(messageId))),
 			MTPVector<MTPTextWithEntities>(),
 			MTP_string(targetLanguage),
-			MTPstring()
+			MTPstring(), // tone
+			MTPstring() // ref
 		)).done([=](const MTPmessages_TranslatedText &answer) {
 			const auto &list = answer.data().vresult().v;
 			auto value = QJsonObject();
