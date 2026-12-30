@@ -420,7 +420,7 @@ QJsonObject Server::toolGetChatHistory(const QJsonObject &args) {
 	}
 	const auto chatId = args["chat_id"].toVariant().toLongLong();
 	const auto offsetId = args.value("offset_id").toVariant().toLongLong();
-	const auto limit = clampLimit(args.value("limit").toInt(100), 200);
+	const auto limit = clampLimit(args.value("limit").toInt(100), 100);
 
 	auto peer = resolvePeer(chatId);
 	if (!peer) {
@@ -498,6 +498,8 @@ QJsonObject Server::toolGetChatHistory(const QJsonObject &args) {
 												o["duration"] = vid.vduration().v;
 												o["width"] = qint64(vid.vw().v);
 												o["height"] = qint64(vid.vh().v);
+											}, [&](const MTPDdocumentAttributeFilename &file) {
+												o["file_name"] = qs(file.vfile_name());
 											}, [](const auto &) {});
 										}
 									}, [](const MTPDdocumentEmpty &) {});

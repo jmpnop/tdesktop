@@ -13,8 +13,9 @@ void Server::registerTools() {
 		Tool{
 			"get_chat_history",
 			"Raw server-side history: one page of messages.getHistory carrying the "
-				"chat's TRUE total (count) and real media byte sizes. Pages the whole "
-				"chat (unlike read_messages, which is local cache only). Use "
+				"chat's TRUE total (count), real media byte sizes and document file "
+				"names. Pages the whole chat (unlike read_messages, which is local "
+				"cache only). Use "
 				"next_offset_id from the result to page older.",
 			QJsonObject{
 				{"type", "object"},
@@ -30,7 +31,7 @@ void Server::registerTools() {
 					}},
 					{"limit", QJsonObject{
 						{"type", "integer"},
-						{"description", "Messages per page (max 200)"},
+						{"description", "Messages per page (max 100, Telegram's page cap)"},
 						{"default", 100}
 					}}
 				}},
