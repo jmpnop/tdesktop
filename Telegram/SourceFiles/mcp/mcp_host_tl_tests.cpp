@@ -5,6 +5,7 @@
 
 #include "mcp/mcp_host_journal.h"
 #include "mcp/mcp_host_notify.h"
+#include "data/data_delete_up_to.h"
 #include "mcp/mcp_host_tl.h"
 
 #include "scheme.h"
@@ -600,6 +601,119 @@ void TestFeedSettingsSync() {
 		"a truncated result is never applied");
 }
 
+void TestAgentSettingsSync() {
+	using Flag = MTPDagent_settings::Flag;
+	const auto reply = Typed(MTPagent_Settings(MTP_agent_settings(
+		MTP_flags(Flag::f_active_provider
+			| Flag::f_model
+			| Flag::f_model_name
+			| Flag::f_effort
+			| Flag::f_effort_supported),
+		MTP_vector<MTPagent_ProviderKey>({ MTP_agent_providerKey(
+			MTP_string("anthropic"),
+			MTP_string("abcd"),
+			MTP_int(1798650000)) }),
+		MTP_string("anthropic"),
+		MTP_string("claude-opus-5-5"),
+		MTP_string("Claude Opus 5.5"),
+		MTP_string("high"))));
+	for (const auto &method : {
+			u"agent.getSettings"_q,
+			u"agent.setModel"_q,
+			u"agent.setEffort"_q,
+			u"agent.connect"_q,
+			u"agent.disconnect"_q,
+			u"agent.setActiveProvider"_q }) {
+		Check(MCP::Host::ReadAgentSettingsResult(method, reply).has_value(),
+			"every agent.Settings method is applied");
+	}
+	const auto read = MCP::Host::ReadAgentSettingsResult(
+		u"agent.setModel"_q,
+		reply);
+	if (read) {
+		const auto update = MTP_updateAgentSettings(*read);
+		const auto &data = update.c_updateAgentSettings().vsettings().data();
+		Check(data.is_effort_supported()
+			&& data.vkeys().v.size() == 1
+			&& data.vactive_provider()->v == QByteArray("anthropic")
+			&& data.vmodel()->v == QByteArray("claude-opus-5-5")
+			&& data.veffort()->v == QByteArray("high"),
+			"the agent settings handed to apply carry the reply");
+	}
+	Check(!MCP::Host::ReadAgentSettingsResult(u"agent.getProviders"_q, reply),
+		"agent.getProviders is never applied as settings");
+	Check(!MCP::Host::ReadAgentSettingsResult(
+			u"agent.getSettings"_q,
+			reply.left(reply.size() - 4)),
+		"a truncated agent.Settings is never applied");
+}
+
+void TestTranscriptionEvent() {
+	using Flag = MTPDupdateTranscribedAudio::Flag;
+	const auto pending = MTP_updateTranscribedAudio(
+		MTP_flags(Flag::f_pending),
+		MTP_peerUser(MTP_long(42)),
+		MTP_int(7),
+		MTP_long(1234567890123LL),
+		MTP_string("hel"),
+		MTPVector<MTPTranscriptionTimestamp>());
+	const auto first = MCP::Host::TranscriptionEvent(
+		u"42"_q,
+		pending.c_updateTranscribedAudio());
+	Check(first["kind"].toString() == u"transcription"_q
+		&& first["peer"].toString() == u"42"_q
+		&& first["msg_id"].toInt() == 7
+		&& first["transcription_id"].toString() == u"1234567890123"_q
+		&& first["pending"].toBool()
+		&& first["text"].toString() == u"hel"_q
+		&& !first.contains(u"timestamps"_q),
+		"a pending transcription event carries the partial text");
+	const auto final = MTP_updateTranscribedAudio(
+		MTP_flags(Flag::f_timestamps),
+		MTP_peerUser(MTP_long(42)),
+		MTP_int(7),
+		MTP_long(1234567890123LL),
+		MTP_string("hello world"),
+		MTP_vector<MTPTranscriptionTimestamp>({
+			MTP_transcriptionTimestamp(MTP_int(0), MTP_int(0)),
+			MTP_transcriptionTimestamp(MTP_int(6), MTP_int(480)) }));
+	const auto second = MCP::Host::TranscriptionEvent(
+		u"42"_q,
+		final.c_updateTranscribedAudio());
+	const auto stamps = second["timestamps"].toArray();
+	Check(!second["pending"].toBool()
+		&& second["text"].toString() == u"hello world"_q
+		&& second["transcription_id"] == first["transcription_id"]
+		&& stamps.size() == 2
+		&& stamps.at(1).toObject()["offset"].toInt() == 6
+		&& stamps.at(1).toObject()["time_ms"].toInt() == 480,
+		"the final transcription event carries the text and timestamps");
+	const auto file = MTP_updateTranscribedAudioFile(
+		MTP_flags(0),
+		MTP_long(5),
+		MTP_string("file text"),
+		MTPVector<MTPTranscriptionTimestamp>());
+	const auto third = MCP::Host::TranscriptionEvent(
+		file.c_updateTranscribedAudioFile());
+	Check(third["kind"].toString() == u"transcription"_q
+		&& third["peer"].isNull()
+		&& third["msg_id"].isNull()
+		&& third["transcription_id"].toString() == u"5"_q
+		&& third["text"].toString() == u"file text"_q,
+		"a file transcription event has no peer or message");
+}
+
+void TestDeleteUpTo() {
+	Check(Data::DeletedUpTo(10, 0, 10, 0)
+		&& Data::DeletedUpTo(3, 0, 10, 0)
+		&& !Data::DeletedUpTo(11, 0, 10, 0),
+		"updateDeleteMessagesUpTo removes ids up to max_id");
+	Check(Data::DeletedUpTo(5, 100, 10, 100)
+		&& !Data::DeletedUpTo(5, 200, 10, 100)
+		&& !Data::DeletedUpTo(5, 0, 10, 100),
+		"with top_msg_id only that topic's messages are removed");
+}
+
 } // namespace
 
 int main() {
@@ -616,6 +730,9 @@ int main() {
 	TestUploadedInputFile();
 	TestNotifySettingsCall();
 	TestFeedSettingsSync();
+	TestAgentSettingsSync();
+	TestTranscriptionEvent();
+	TestDeleteUpTo();
 	std::printf("host tl: %d checks, %d failed\n", Checks, Failures);
 	return Failures ? 1 : 0;
 }

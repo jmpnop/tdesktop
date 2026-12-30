@@ -7,6 +7,8 @@
 
 #include "scheme.h"
 
+#include <QtCore/QJsonObject>
+
 #include <optional>
 
 namespace MCP::Host {
@@ -22,5 +24,15 @@ struct NotifySettingsCall {
 [[nodiscard]] std::optional<MTPFeedSettings> ReadFeedSettingsResult(
 	const QString &method,
 	const QByteArray &reply);
+
+[[nodiscard]] std::optional<MTPagent_Settings> ReadAgentSettingsResult(
+	const QString &method,
+	const QByteArray &reply);
+
+[[nodiscard]] QJsonObject TranscriptionEvent(
+	const QString &peer,
+	const MTPDupdateTranscribedAudio &data);
+[[nodiscard]] QJsonObject TranscriptionEvent(
+	const MTPDupdateTranscribedAudioFile &data);
 
 } // namespace MCP::Host

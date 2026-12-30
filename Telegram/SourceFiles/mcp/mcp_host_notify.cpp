@@ -5,6 +5,8 @@
 
 #include "mcp/mcp_host_notify.h"
 
+#include <QtCore/QJsonArray>
+
 namespace MCP::Host {
 namespace {
 
@@ -19,6 +21,43 @@ namespace {
 	}, [](const auto &) {
 		return true;
 	});
+}
+
+template <typename Result>
+[[nodiscard]] std::optional<Result> ReadWhole(const QByteArray &reply) {
+	const auto primes = reinterpret_cast<const mtpPrime*>(reply.constData());
+	auto from = primes;
+	const auto end = primes + reply.size() / sizeof(mtpPrime);
+	auto result = Result();
+	if (!result.read(from, end) || from != end) {
+		return std::nullopt;
+	}
+	return result;
+}
+
+[[nodiscard]] QJsonObject TranscriptionEventBase(
+		bool pending,
+		uint64 transcriptionId,
+		const MTPstring &text,
+		const MTPVector<MTPTranscriptionTimestamp> *timestamps) {
+	auto result = QJsonObject{
+		{ "kind", QStringLiteral("transcription") },
+		{ "transcription_id", QString::number(transcriptionId) },
+		{ "pending", pending },
+		{ "text", QString::fromUtf8(text.v) },
+	};
+	if (timestamps) {
+		auto list = QJsonArray();
+		for (const auto &timestamp : timestamps->v) {
+			const auto &data = timestamp.data();
+			list.append(QJsonObject{
+				{ "offset", data.voffset().v },
+				{ "time_ms", data.vtime_ms().v },
+			});
+		}
+		result["timestamps"] = list;
+	}
+	return result;
 }
 
 } // namespace
@@ -86,14 +125,46 @@ std::optional<MTPFeedSettings> ReadFeedSettingsResult(
 	if (!returnsSettings) {
 		return std::nullopt;
 	}
-	const auto primes = reinterpret_cast<const mtpPrime*>(reply.constData());
-	auto from = primes;
-	const auto end = primes + reply.size() / sizeof(mtpPrime);
-	auto settings = MTPFeedSettings();
-	if (!settings.read(from, end) || from != end) {
+	return ReadWhole<MTPFeedSettings>(reply);
+}
+
+std::optional<MTPagent_Settings> ReadAgentSettingsResult(
+		const QString &method,
+		const QByteArray &reply) {
+	const auto returnsSettings = (method == QLatin1String("agent.getSettings"))
+		|| (method == QLatin1String("agent.setModel"))
+		|| (method == QLatin1String("agent.setEffort"))
+		|| (method == QLatin1String("agent.connect"))
+		|| (method == QLatin1String("agent.disconnect"))
+		|| (method == QLatin1String("agent.setActiveProvider"));
+	if (!returnsSettings) {
 		return std::nullopt;
 	}
-	return settings;
+	return ReadWhole<MTPagent_Settings>(reply);
+}
+
+QJsonObject TranscriptionEvent(
+		const QString &peer,
+		const MTPDupdateTranscribedAudio &data) {
+	auto result = TranscriptionEventBase(
+		data.is_pending(),
+		data.vtranscription_id().v,
+		data.vtext(),
+		data.vtimestamps());
+	result["peer"] = peer;
+	result["msg_id"] = double(data.vmsg_id().v);
+	return result;
+}
+
+QJsonObject TranscriptionEvent(const MTPDupdateTranscribedAudioFile &data) {
+	auto result = TranscriptionEventBase(
+		data.is_pending(),
+		data.vtranscription_id().v,
+		data.vtext(),
+		data.vtimestamps());
+	result["peer"] = QJsonValue(QJsonValue::Null);
+	result["msg_id"] = QJsonValue(QJsonValue::Null);
+	return result;
 }
 
 } // namespace MCP::Host

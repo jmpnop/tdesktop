@@ -12,6 +12,7 @@
 
 #include "mcp/mcp_host_tl.h"
 #include "mcp/mcp_server.h"
+#include "api/api_agent_providers.h"
 #include "api/api_news_settings.h"
 #include "api/api_updates.h"
 #include "apiwrap.h"
@@ -424,6 +425,11 @@ void SendInvoke(
 				method,
 				bytes)) {
 			session->api().newsSettings().apply(*feed);
+		} else if (const auto agent = Host::ReadAgentSettingsResult(
+				method,
+				bytes)) {
+			session->api().agentProviders().apply(
+				MTP_updateAgentSettings(*agent).c_updateAgentSettings());
 		} else if (method == u"account.updateNotifySettings"_q
 			&& !response.reply.isEmpty()
 			&& response.reply[0] == mtpc_boolTrue) {

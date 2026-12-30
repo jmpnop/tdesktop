@@ -7,6 +7,8 @@
 
 #include "mcp/mcp_host_api_common.h"
 #include "mcp/mcp_host_journal.h"
+#include "mcp/mcp_host_notify.h"
+#include "api/api_updates.h"
 #include "core/application.h"
 #include "main/main_account.h"
 #include "main/main_domain.h"
@@ -54,6 +56,7 @@ constexpr auto kMaxJournalPage = 500;
 		u"accountAdded"_q,
 		u"accountRemoved"_q,
 		u"gap"_q,
+		u"transcription"_q,
 	};
 	return result;
 }
@@ -326,6 +329,18 @@ void HostApi::bindSession(
 			{ "id", double(item->id.bare) },
 			{ "reason", RemovalReasonName(reason) },
 			{ "message", MessageJson(raw) },
+		});
+	}, entry->sessionLifetime);
+
+	session->updates().transcriptionUpdates(
+	) | rpl::on_next([=](const MTPUpdate &update) {
+		update.match([&](const MTPDupdateTranscribedAudio &data) {
+			record(entry, Host::TranscriptionEvent(
+				QString::number(peerFromMTP(data.vpeer()).value),
+				data));
+		}, [&](const MTPDupdateTranscribedAudioFile &data) {
+			record(entry, Host::TranscriptionEvent(data));
+		}, [](const auto &) {
 		});
 	}, entry->sessionLifetime);
 
