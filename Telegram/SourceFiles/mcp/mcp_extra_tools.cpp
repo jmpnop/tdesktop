@@ -27,7 +27,6 @@
 #include "data/data_document.h"
 #include "tgw/tgw_media.h"
 
-#include <QtCore/QEventLoop>
 
 namespace MCP {
 
@@ -70,52 +69,37 @@ QJsonObject Server::toolRequestMessageSummary(const QJsonObject &args) {
 		: Flag::f_to_lang;
 
 	// Send async request with blocking wait
-	QJsonObject result;
-	bool done = false;
-	QEventLoop loop;
-
-	_session->api().request(MTPmessages_SummarizeText(
-		MTP_flags(flags),
-		peer->input(),
-		MTP_int(messageId),
-		language.isEmpty() ? MTPstring() : MTP_string(language),
-		// Layer 228 added tone:flags.2?string. We do not set f_tone, so this
-		// optional field is absent; the placeholder satisfies the constructor.
-		MTPstring()
-	)).done([&](const MTPTextWithEntities &response) {
-		const auto &data = response.data();
-		result["success"] = true;
-		result["summary"] = qs(data.vtext());
-		result["chat_id"] = chatId;
-		result["message_id"] = messageId;
-		if (!language.isEmpty()) {
-			result["language"] = language;
-		}
-		done = true;
-		loop.quit();
-	}).fail([&](const MTP::Error &error) {
-		result["success"] = false;
-		result["error"] = error.type();
-		if (error.type() == u"SUMMARY_FLOOD_PREMIUM"_q) {
-			result["premium_required"] = true;
-			result["error_description"] = "Rate limit reached. Premium subscription required for more summaries.";
-		}
-		done = true;
-		loop.quit();
-	}).send();
-
-	// Wait with timeout
-	QTimer::singleShot(15000, &loop, &QEventLoop::quit);
-	if (!done) {
-		loop.exec();
-	}
-
-	if (!done) {
-		result["success"] = false;
-		result["error"] = "Request timed out after 15 seconds";
-	}
-
-	return result;
+	return awaitMtp([&](auto done, auto) {
+		_session->api().request(MTPmessages_SummarizeText(
+			MTP_flags(flags),
+			peer->input(),
+			MTP_int(messageId),
+			language.isEmpty() ? MTPstring() : MTP_string(language),
+			// Layer 228 added tone:flags.2?string. We do not set f_tone, so this
+			// optional field is absent; the placeholder satisfies the constructor.
+			MTPstring()
+		)).done([=](const MTPTextWithEntities &response) {
+			auto result = QJsonObject();
+			const auto &data = response.data();
+			result["success"] = true;
+			result["summary"] = qs(data.vtext());
+			result["chat_id"] = chatId;
+			result["message_id"] = messageId;
+			if (!language.isEmpty()) {
+				result["language"] = language;
+			}
+			done(result);
+		}).fail([=](const MTP::Error &error) {
+			auto result = QJsonObject();
+			result["success"] = false;
+			result["error"] = error.type();
+			if (error.type() == u"SUMMARY_FLOOD_PREMIUM"_q) {
+				result["premium_required"] = true;
+				result["error_description"] = "Rate limit reached. Premium subscription required for more summaries.";
+			}
+			done(result);
+		}).send();
+	});
 }
 
 // ---------- list_folders ----------
@@ -529,44 +513,30 @@ QJsonObject Server::toolCraftStarGift(const QJsonObject &args) {
 	}
 
 	// Send craft request with blocking wait
-	QJsonObject result;
-	bool done = false;
-	QEventLoop loop;
-
-	_session->api().request(MTPpayments_CraftStarGift(
-		MTP_vector<MTPInputSavedStarGift>(inputs)
-	)).done([&](const MTPUpdates &updates) {
-		_session->api().applyUpdates(updates);
-		result["success"] = true;
-		result["status"] = "Gift crafted successfully";
-		result["gift_ids_used"] = parsedIds;
-		done = true;
-		loop.quit();
-	}).fail([&](const MTP::Error &error) {
-		const auto type = error.type();
-		result["success"] = false;
-		result["error"] = type;
-		const auto waitPrefix = u"STARGIFT_CRAFT_TOO_EARLY_"_q;
-		if (type.startsWith(waitPrefix)) {
-			int seconds = type.mid(waitPrefix.size()).toInt();
-			result["wait_seconds"] = seconds;
-			result["error_description"] = QString("Crafting cooldown: wait %1 seconds").arg(seconds);
-		}
-		done = true;
-		loop.quit();
-	}).send();
-
-	QTimer::singleShot(15000, &loop, &QEventLoop::quit);
-	if (!done) {
-		loop.exec();
-	}
-
-	if (!done) {
-		result["success"] = false;
-		result["error"] = "Request timed out after 15 seconds";
-	}
-
-	return result;
+	return awaitMtp([&](auto done, auto) {
+		_session->api().request(MTPpayments_CraftStarGift(
+			MTP_vector<MTPInputSavedStarGift>(inputs)
+		)).done([=](const MTPUpdates &updates) {
+			auto result = QJsonObject();
+			_session->api().applyUpdates(updates);
+			result["success"] = true;
+			result["status"] = "Gift crafted successfully";
+			result["gift_ids_used"] = parsedIds;
+			done(result);
+		}).fail([=](const MTP::Error &error) {
+			auto result = QJsonObject();
+			const auto type = error.type();
+			result["success"] = false;
+			result["error"] = type;
+			const auto waitPrefix = u"STARGIFT_CRAFT_TOO_EARLY_"_q;
+			if (type.startsWith(waitPrefix)) {
+				int seconds = type.mid(waitPrefix.size()).toInt();
+				result["wait_seconds"] = seconds;
+				result["error_description"] = QString("Crafting cooldown: wait %1 seconds").arg(seconds);
+			}
+			done(result);
+		}).send();
+	});
 }
 
 // ---------- get_craft_options ----------
@@ -580,81 +550,67 @@ QJsonObject Server::toolGetCraftOptions(const QJsonObject &args) {
 	}
 
 	// Fetch user's saved gifts that are eligible for crafting
-	QJsonObject result;
-	bool done = false;
-	QEventLoop loop;
+	return awaitMtp([&](auto done, auto) {
+		const auto user = _session->user();
+		_session->api().request(MTPpayments_GetSavedStarGifts(
+			MTP_flags(0),
+			user->input(),
+			MTP_int(0), // collection_id
+			MTP_string(), // offset
+			MTP_int(50) // limit
+		)).done([=](const MTPpayments_SavedStarGifts &response) {
+			auto result = QJsonObject();
+			const auto &data = response.data();
+			_session->data().processUsers(data.vusers());
+			_session->data().processChats(data.vchats());
 
-	const auto user = _session->user();
-	_session->api().request(MTPpayments_GetSavedStarGifts(
-		MTP_flags(0),
-		user->input(),
-		MTP_int(0), // collection_id
-		MTP_string(), // offset
-		MTP_int(50) // limit
-	)).done([&](const MTPpayments_SavedStarGifts &response) {
-		const auto &data = response.data();
-		_session->data().processUsers(data.vusers());
-		_session->data().processChats(data.vchats());
+			QJsonArray gifts;
+			for (const auto &gift : data.vgifts().v) {
+				gift.match([&](const MTPDsavedStarGift &d) {
+					QJsonObject g;
+					g["date"] = d.vdate().v;
+					g["unsaved"] = d.is_unsaved();
+					g["pinned"] = d.is_pinned_to_top();
+					g["upgradable"] = d.is_can_upgrade();
+					g["convert_stars"] = (qint64)d.vconvert_stars().value_or_empty();
+					g["upgrade_stars"] = (qint64)d.vupgrade_stars().value_or_empty();
+					g["message_id"] = d.vmsg_id().value_or_empty();
+					g["saved_id"] = (qint64)d.vsaved_id().value_or_empty();
 
-		QJsonArray gifts;
-		for (const auto &gift : data.vgifts().v) {
-			gift.match([&](const MTPDsavedStarGift &d) {
-				QJsonObject g;
-				g["date"] = d.vdate().v;
-				g["unsaved"] = d.is_unsaved();
-				g["pinned"] = d.is_pinned_to_top();
-				g["upgradable"] = d.is_can_upgrade();
-				g["convert_stars"] = (qint64)d.vconvert_stars().value_or_empty();
-				g["upgrade_stars"] = (qint64)d.vupgrade_stars().value_or_empty();
-				g["message_id"] = d.vmsg_id().value_or_empty();
-				g["saved_id"] = (qint64)d.vsaved_id().value_or_empty();
+					// Gift info
+					d.vgift().match([&](const MTPDstarGift &sg) {
+						g["gift_id"] = QString::number(sg.vid().v);
+						g["stars"] = (qint64)sg.vstars().v;
+						if (const auto limited = sg.vavailability_total()) {
+							g["limited_total"] = limited->v;
+						}
+					}, [&](const MTPDstarGiftUnique &ug) {
+						g["unique"] = true;
+						g["unique_id"] = (qint64)ug.vid().v;
+						g["title"] = qs(ug.vtitle());
+						g["slug"] = qs(ug.vslug());
+						g["number"] = ug.vnum().v;
+						g["craft_chance_permille"] = ug.vcraft_chance_permille().value_or_empty();
+					});
 
-				// Gift info
-				d.vgift().match([&](const MTPDstarGift &sg) {
-					g["gift_id"] = QString::number(sg.vid().v);
-					g["stars"] = (qint64)sg.vstars().v;
-					if (const auto limited = sg.vavailability_total()) {
-						g["limited_total"] = limited->v;
-					}
-				}, [&](const MTPDstarGiftUnique &ug) {
-					g["unique"] = true;
-					g["unique_id"] = (qint64)ug.vid().v;
-					g["title"] = qs(ug.vtitle());
-					g["slug"] = qs(ug.vslug());
-					g["number"] = ug.vnum().v;
-					g["craft_chance_permille"] = ug.vcraft_chance_permille().value_or_empty();
+					gifts.append(g);
 				});
+			}
 
-				gifts.append(g);
-			});
-		}
-
-		result["success"] = true;
-		result["gifts"] = gifts;
-		result["total_count"] = data.vcount().v;
-		if (const auto next = data.vnext_offset()) {
-			result["next_offset"] = qs(*next);
-		}
-		done = true;
-		loop.quit();
-	}).fail([&](const MTP::Error &error) {
-		result["success"] = false;
-		result["error"] = error.type();
-		done = true;
-		loop.quit();
-	}).send();
-
-	QTimer::singleShot(15000, &loop, &QEventLoop::quit);
-	if (!done) {
-		loop.exec();
-	}
-
-	if (!done) {
-		result["success"] = false;
-		result["error"] = "Request timed out after 15 seconds";
-	}
-
-	return result;
+			result["success"] = true;
+			result["gifts"] = gifts;
+			result["total_count"] = data.vcount().v;
+			if (const auto next = data.vnext_offset()) {
+				result["next_offset"] = qs(*next);
+			}
+			done(result);
+		}).fail([=](const MTP::Error &error) {
+			auto result = QJsonObject();
+			result["success"] = false;
+			result["error"] = error.type();
+			done(result);
+		}).send();
+	});
 }
 
 // ---------- get_welcome_messages (layer 229: ephemeral.getWelcomeMessages) ----------
@@ -674,39 +630,38 @@ QJsonObject Server::toolGetWelcomeMessages(const QJsonObject &args) {
 		error["error"] = "Peer not found";
 		return error;
 	}
-	QJsonObject result;
-	QEventLoop loop;
-	_session->api().request(MTPephemeral_GetWelcomeMessages(
-		peer->input(),
-		MTP_long(0) // hash = 0 → always return the full list
-	)).done([&](const MTPephemeral_WelcomeMessages &response) {
-		response.match([&](const MTPDephemeral_welcomeMessages &data) {
-			QJsonArray msgs;
-			for (const auto &message : data.vmessages().v) {
-				const auto &md = message.data();
-				QJsonObject o;
-				o["id"] = md.vid().v;
-				o["message"] = qs(md.vmessage());
-				o["date"] = qint64(md.vdate().v);
-				msgs.append(o);
-			}
-			result["success"] = true;
-			result["count"] = msgs.size();
-			result["welcome_messages"] = msgs;
-		}, [&](const MTPDephemeral_welcomeMessagesNotModified &) {
-			result["success"] = true;
-			result["not_modified"] = true;
-			result["welcome_messages"] = QJsonArray();
-		});
-		loop.quit();
-	}).fail([&](const MTP::Error &error) {
-		result["success"] = false;
-		result["error"] = error.type();
-		loop.quit();
-	}).send();
-	QTimer::singleShot(15000, &loop, &QEventLoop::quit);
-	loop.exec();
-	return result;
+	return awaitMtp([&](auto done, auto) {
+		_session->api().request(MTPephemeral_GetWelcomeMessages(
+			peer->input(),
+			MTP_long(0) // hash = 0 → always return the full list
+		)).done([=](const MTPephemeral_WelcomeMessages &response) {
+			auto result = QJsonObject();
+			response.match([&](const MTPDephemeral_welcomeMessages &data) {
+				QJsonArray msgs;
+				for (const auto &message : data.vmessages().v) {
+					const auto &md = message.data();
+					QJsonObject o;
+					o["id"] = md.vid().v;
+					o["message"] = qs(md.vmessage());
+					o["date"] = qint64(md.vdate().v);
+					msgs.append(o);
+				}
+				result["success"] = true;
+				result["count"] = msgs.size();
+				result["welcome_messages"] = msgs;
+			}, [&](const MTPDephemeral_welcomeMessagesNotModified &) {
+				result["success"] = true;
+				result["not_modified"] = true;
+				result["welcome_messages"] = QJsonArray();
+			});
+			done(result);
+		}).fail([=](const MTP::Error &error) {
+			auto result = QJsonObject();
+			result["success"] = false;
+			result["error"] = error.type();
+			done(result);
+		}).send();
+	});
 }
 
 // ---------- delete_welcome_message (layer 229: ephemeral.deleteWelcomeMessage) ----------
@@ -725,22 +680,21 @@ QJsonObject Server::toolDeleteWelcomeMessage(const QJsonObject &args) {
 		return error;
 	}
 	const int id = args.value("message_id").toInt();
-	QJsonObject result;
-	QEventLoop loop;
-	_session->api().request(MTPephemeral_DeleteWelcomeMessage(
-		peer->input(),
-		MTP_int(id)
-	)).done([&](const MTPBool &response) {
-		result["success"] = mtpIsTrue(response);
-		loop.quit();
-	}).fail([&](const MTP::Error &error) {
-		result["success"] = false;
-		result["error"] = error.type();
-		loop.quit();
-	}).send();
-	QTimer::singleShot(15000, &loop, &QEventLoop::quit);
-	loop.exec();
-	return result;
+	return awaitMtp([&](auto done, auto) {
+		_session->api().request(MTPephemeral_DeleteWelcomeMessage(
+			peer->input(),
+			MTP_int(id)
+		)).done([=](const MTPBool &response) {
+			auto result = QJsonObject();
+			result["success"] = mtpIsTrue(response);
+			done(result);
+		}).fail([=](const MTP::Error &error) {
+			auto result = QJsonObject();
+			result["success"] = false;
+			result["error"] = error.type();
+			done(result);
+		}).send();
+	});
 }
 
 // ---------- delete_all_welcome_messages (layer 229) ----------
@@ -758,21 +712,20 @@ QJsonObject Server::toolDeleteAllWelcomeMessages(const QJsonObject &args) {
 		error["error"] = "Peer not found";
 		return error;
 	}
-	QJsonObject result;
-	QEventLoop loop;
-	_session->api().request(MTPephemeral_DeleteAllWelcomeMessages(
-		peer->input()
-	)).done([&](const MTPBool &response) {
-		result["success"] = mtpIsTrue(response);
-		loop.quit();
-	}).fail([&](const MTP::Error &error) {
-		result["success"] = false;
-		result["error"] = error.type();
-		loop.quit();
-	}).send();
-	QTimer::singleShot(15000, &loop, &QEventLoop::quit);
-	loop.exec();
-	return result;
+	return awaitMtp([&](auto done, auto) {
+		_session->api().request(MTPephemeral_DeleteAllWelcomeMessages(
+			peer->input()
+		)).done([=](const MTPBool &response) {
+			auto result = QJsonObject();
+			result["success"] = mtpIsTrue(response);
+			done(result);
+		}).fail([=](const MTP::Error &error) {
+			auto result = QJsonObject();
+			result["success"] = false;
+			result["error"] = error.type();
+			done(result);
+		}).send();
+	});
 }
 
 // ---------- set_admin_rights (layer 229: channels.editAdmin, incl. manage_welcome_messages) ----------
@@ -825,31 +778,30 @@ QJsonObject Server::toolSetAdminRights(const QJsonObject &args) {
 	set("manage_direct_messages", Flag::f_manage_direct_messages);
 	set("manage_welcome_messages", Flag::f_manage_welcome_messages);
 	const auto rank = args.value("rank").toString();
-	QJsonObject result;
-	QEventLoop loop;
-	auto methodFlags = MTPchannels_EditAdmin::Flags(0);
-	if (!rank.isEmpty()) {
-		methodFlags |= MTPchannels_EditAdmin::Flag::f_rank;
-	}
-	_session->api().request(MTPchannels_EditAdmin(
-		MTP_flags(methodFlags),
-		channel->inputChannel(),
-		user->inputUser(),
-		MTP_chatAdminRights(MTP_flags(flags)),
-		MTP_string(rank)
-	)).done([&](const MTPUpdates &) {
-		// ponytail: report the server's acceptance; the returned Updates reach the
-		// client through the normal update stream, so we do not re-apply them here.
-		result["success"] = true;
-		loop.quit();
-	}).fail([&](const MTP::Error &error) {
-		result["success"] = false;
-		result["error"] = error.type();
-		loop.quit();
-	}).send();
-	QTimer::singleShot(15000, &loop, &QEventLoop::quit);
-	loop.exec();
-	return result;
+	return awaitMtp([&](auto done, auto) {
+		auto methodFlags = MTPchannels_EditAdmin::Flags(0);
+		if (!rank.isEmpty()) {
+			methodFlags |= MTPchannels_EditAdmin::Flag::f_rank;
+		}
+		_session->api().request(MTPchannels_EditAdmin(
+			MTP_flags(methodFlags),
+			channel->inputChannel(),
+			user->inputUser(),
+			MTP_chatAdminRights(MTP_flags(flags)),
+			MTP_string(rank)
+		)).done([=](const MTPUpdates &) {
+			auto result = QJsonObject();
+			// ponytail: report the server's acceptance; the returned Updates reach the
+			// client through the normal update stream, so we do not re-apply them here.
+			result["success"] = true;
+			done(result);
+		}).fail([=](const MTP::Error &error) {
+			auto result = QJsonObject();
+			result["success"] = false;
+			result["error"] = error.type();
+			done(result);
+		}).send();
+	});
 }
 
 // ---------- get_web_page (layer 229 IV: messages.getWebPage) ----------
@@ -867,36 +819,35 @@ QJsonObject Server::toolGetWebPage(const QJsonObject &args) {
 		error["error"] = "url is required";
 		return error;
 	}
-	QJsonObject result;
-	QEventLoop loop;
-	_session->api().request(MTPmessages_GetWebPage(
-		MTP_string(url),
-		MTP_int(0)
-	)).done([&](const MTPmessages_WebPage &response) {
-		response.data().vwebpage().match([&](const MTPDwebPage &data) {
-			result["success"] = true;
-			result["id"] = qint64(data.vid().v);
-			result["url"] = qs(data.vurl());
-			result["display_url"] = qs(data.vdisplay_url());
-			result["type"] = qs(data.vtype().value_or_empty());
-			result["site_name"] = qs(data.vsite_name().value_or_empty());
-			result["title"] = qs(data.vtitle().value_or_empty());
-			result["description"] = qs(data.vdescription().value_or_empty());
-			result["author"] = qs(data.vauthor().value_or_empty());
-			result["has_instant_view"] = data.vcached_page() ? true : false;
-		}, [&](const auto &) {
-			result["success"] = true;
-			result["has_webpage"] = false;
-		});
-		loop.quit();
-	}).fail([&](const MTP::Error &error) {
-		result["success"] = false;
-		result["error"] = error.type();
-		loop.quit();
-	}).send();
-	QTimer::singleShot(15000, &loop, &QEventLoop::quit);
-	loop.exec();
-	return result;
+	return awaitMtp([&](auto done, auto) {
+		_session->api().request(MTPmessages_GetWebPage(
+			MTP_string(url),
+			MTP_int(0)
+		)).done([=](const MTPmessages_WebPage &response) {
+			auto result = QJsonObject();
+			response.data().vwebpage().match([&](const MTPDwebPage &data) {
+				result["success"] = true;
+				result["id"] = qint64(data.vid().v);
+				result["url"] = qs(data.vurl());
+				result["display_url"] = qs(data.vdisplay_url());
+				result["type"] = qs(data.vtype().value_or_empty());
+				result["site_name"] = qs(data.vsite_name().value_or_empty());
+				result["title"] = qs(data.vtitle().value_or_empty());
+				result["description"] = qs(data.vdescription().value_or_empty());
+				result["author"] = qs(data.vauthor().value_or_empty());
+				result["has_instant_view"] = data.vcached_page() ? true : false;
+			}, [&](const auto &) {
+				result["success"] = true;
+				result["has_webpage"] = false;
+			});
+			done(result);
+		}).fail([=](const MTP::Error &error) {
+			auto result = QJsonObject();
+			result["success"] = false;
+			result["error"] = error.type();
+			done(result);
+		}).send();
+	});
 }
 
 // ---------- get_channel_full (layer 229: channels.getFullChannel, decodes has_welcome_messages) ----------
@@ -915,35 +866,34 @@ QJsonObject Server::toolGetChannelFull(const QJsonObject &args) {
 		error["error"] = "Channel/supergroup not found (getFullChannel needs a channel)";
 		return error;
 	}
-	QJsonObject result;
-	QEventLoop loop;
-	_session->api().request(MTPchannels_GetFullChannel(
-		channel->inputChannel()
-	)).done([&](const MTPmessages_ChatFull &response) {
-		response.data().vfull_chat().match([&](const MTPDchannelFull &data) {
-			result["success"] = true;
-			result["id"] = qint64(data.vid().v);
-			result["about"] = qs(data.vabout());
-			result["has_welcome_messages"] = data.is_has_welcome_messages();
-			result["paid_messages_available"] = data.is_paid_messages_available();
-			result["stargifts_available"] = data.is_stargifts_available();
-			result["stargifts_count"] = data.vstargifts_count().value_or_empty();
-			result["send_paid_messages_stars"] = qint64(data.vsend_paid_messages_stars().value_or_empty());
-			result["participants_count"] = data.vparticipants_count().value_or_empty();
-		}, [&](const auto &) {
-			// chatFull (basic group) or communityFull (layer 229) — channel-only flags omitted.
-			result["success"] = true;
-			result["note"] = "not a channel (basic group or community); channel-only flags omitted";
-		});
-		loop.quit();
-	}).fail([&](const MTP::Error &error) {
-		result["success"] = false;
-		result["error"] = error.type();
-		loop.quit();
-	}).send();
-	QTimer::singleShot(15000, &loop, &QEventLoop::quit);
-	loop.exec();
-	return result;
+	return awaitMtp([&](auto done, auto) {
+		_session->api().request(MTPchannels_GetFullChannel(
+			channel->inputChannel()
+		)).done([=](const MTPmessages_ChatFull &response) {
+			auto result = QJsonObject();
+			response.data().vfull_chat().match([&](const MTPDchannelFull &data) {
+				result["success"] = true;
+				result["id"] = qint64(data.vid().v);
+				result["about"] = qs(data.vabout());
+				result["has_welcome_messages"] = data.is_has_welcome_messages();
+				result["paid_messages_available"] = data.is_paid_messages_available();
+				result["stargifts_available"] = data.is_stargifts_available();
+				result["stargifts_count"] = data.vstargifts_count().value_or_empty();
+				result["send_paid_messages_stars"] = qint64(data.vsend_paid_messages_stars().value_or_empty());
+				result["participants_count"] = data.vparticipants_count().value_or_empty();
+			}, [&](const auto &) {
+				// chatFull (basic group) or communityFull (layer 229) — channel-only flags omitted.
+				result["success"] = true;
+				result["note"] = "not a channel (basic group or community); channel-only flags omitted";
+			});
+			done(result);
+		}).fail([=](const MTP::Error &error) {
+			auto result = QJsonObject();
+			result["success"] = false;
+			result["error"] = error.type();
+			done(result);
+		}).send();
+	});
 }
 
 // Wave 4 - invite links, join requests, recommendations (real MTP).
