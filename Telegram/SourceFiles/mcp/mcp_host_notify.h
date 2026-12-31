@@ -21,6 +21,14 @@ struct NotifySettingsCall {
 [[nodiscard]] std::optional<NotifySettingsCall> ReadNotifySettingsCall(
 	const QByteArray &call);
 
+enum class AffectedCall {
+	None,
+	Deletion,
+	Read,
+};
+
+[[nodiscard]] AffectedCall ClassifyAffectedCall(const QString &method);
+
 [[nodiscard]] std::optional<MTPFeedSettings> ReadFeedSettingsResult(
 	const QString &method,
 	const QByteArray &reply);

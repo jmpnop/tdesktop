@@ -714,6 +714,38 @@ void TestDeleteUpTo() {
 		"with top_msg_id only that topic's messages are removed");
 }
 
+void TestAffectedCalls() {
+	using MCP::Host::AffectedCall;
+	using MCP::Host::ClassifyAffectedCall;
+	for (const auto &method : {
+			u"channels.deleteMessages"_q,
+			u"messages.deleteMessages"_q,
+			u"messages.deleteHistory"_q,
+			u"messages.deleteTopicHistory"_q,
+			u"messages.deleteSavedHistory"_q,
+			u"channels.deleteParticipantHistory"_q }) {
+		Check(ClassifyAffectedCall(method) == AffectedCall::Deletion,
+			"every pts-box delete is applied locally");
+	}
+	for (const auto &method : {
+			u"messages.readHistory"_q,
+			u"messages.readMessageContents"_q,
+			u"messages.readMentions"_q,
+			u"messages.readReactions"_q,
+			u"messages.readPollVotes"_q,
+			u"messages.unpinAllMessages"_q }) {
+		Check(ClassifyAffectedCall(method) == AffectedCall::Read,
+			"every pts-box read applies its pts");
+	}
+	Check(ClassifyAffectedCall(u"messages.deletePhoneCallHistory"_q)
+			== AffectedCall::None
+		&& ClassifyAffectedCall(u"channels.readHistory"_q)
+			== AffectedCall::None
+		&& ClassifyAffectedCall(u"messages.sendMessage"_q)
+			== AffectedCall::None,
+		"other methods are left alone");
+}
+
 } // namespace
 
 int main() {
@@ -733,6 +765,7 @@ int main() {
 	TestAgentSettingsSync();
 	TestTranscriptionEvent();
 	TestDeleteUpTo();
+	TestAffectedCalls();
 	std::printf("host tl: %d checks, %d failed\n", Checks, Failures);
 	return Failures ? 1 : 0;
 }

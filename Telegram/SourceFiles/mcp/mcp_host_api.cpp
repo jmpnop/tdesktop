@@ -18,6 +18,9 @@
 #include "apiwrap.h"
 #include "core/application.h"
 #include "data/data_channel.h"
+#include "data/data_forum.h"
+#include "data/data_saved_messages.h"
+#include "data/data_saved_sublist.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
 #include "history/history.h"
@@ -122,9 +125,39 @@ using namespace Host;
 // applied the next difference skips it, so the client must remove the
 // messages itself, as its own delete path does.
 [[nodiscard]] bool IsOwnDeletion(const QString &method) {
-	return (method == u"channels.deleteMessages"_q)
-		|| (method == u"messages.deleteMessages"_q)
-		|| (method == u"messages.deleteHistory"_q);
+	return (Host::ClassifyAffectedCall(method) == Host::AffectedCall::Deletion);
+}
+
+[[nodiscard]] PeerData *JsonPeerLoaded(
+		not_null<Main::Session*> session,
+		const QJsonValue &input) {
+	const auto peerId = InputPeerId(session, input.toObject());
+	return peerId ? session->data().peerLoaded(peerId) : nullptr;
+}
+
+int ApplyAffectedRead(
+		not_null<Main::Session*> session,
+		const mtpBuffer &reply,
+		const QJsonObject &params) {
+	auto from = reply.constData();
+	const auto till = from + reply.size();
+	if (reply.isEmpty() || reply[0] == mtpc_messages_affectedMessages) {
+		auto affected = MTPmessages_AffectedMessages();
+		if (affected.read(from, till)) {
+			const auto &box = affected.data();
+			session->updates().updateAndApply(
+				box.vpts().v,
+				box.vpts_count().v);
+		}
+		return 0;
+	}
+	auto affected = MTPmessages_AffectedHistory();
+	if (!affected.read(from, till)) {
+		return 0;
+	}
+	return session->api().applyAffectedHistory(
+		JsonPeerLoaded(session, params["peer"]),
+		affected);
 }
 
 // Removes what a successful IsOwnDeletion() call deleted and applies its
@@ -139,7 +172,78 @@ int ApplyOwnDeletion(
 	auto &data = session->data();
 	auto from = reply.constData();
 	const auto till = from + reply.size();
-	if (method == u"messages.deleteHistory"_q) {
+	if (method == u"messages.deleteTopicHistory"_q
+		|| method == u"messages.deleteSavedHistory"_q
+		|| method == u"channels.deleteParticipantHistory"_q) {
+		auto affected = MTPmessages_AffectedHistory();
+		if (!affected.read(from, till)) {
+			return 0;
+		}
+		if (method == u"channels.deleteParticipantHistory"_q) {
+			const auto channel = JsonPeerLoaded(session, params["channel"]);
+			const auto participant = JsonPeerLoaded(
+				session,
+				params["participant"]);
+			const auto history = channel
+				? data.historyLoaded(channel)
+				: nullptr;
+			if (history && participant) {
+				auto items = std::vector<not_null<HistoryItem*>>();
+				for (const auto &id
+					: history->collectMessagesFromParticipantToDelete(
+						participant)) {
+					if (const auto item = data.message(channel->id, id)) {
+						items.push_back(item);
+					}
+				}
+				data.destroyMessagesWithCacheCleanup(items);
+				data.sendHistoryChangeNotifications();
+			}
+			const auto offset = session->api().applyAffectedHistory(
+				channel,
+				affected);
+			if (!offset && history) {
+				history->requestChatListMessage();
+			}
+			return offset;
+		} else if (method == u"messages.deleteTopicHistory"_q) {
+			const auto peer = JsonPeerLoaded(session, params["peer"]);
+			const auto offset = session->api().applyAffectedHistory(
+				peer,
+				affected);
+			if (const auto forum = (!offset && peer) ? peer->forum() : nullptr) {
+				forum->applyTopicDeleted(MsgId(params["top_msg_id"].toInt()));
+			}
+			return offset;
+		}
+		const auto parent = params.contains(u"parent_peer"_q)
+			? JsonPeerLoaded(session, params["parent_peer"])
+			: nullptr;
+		const auto owner = parent
+			? parent
+			: session->user().get();
+		const auto offset = session->api().applyAffectedHistory(
+			owner,
+			affected);
+		const auto sublistPeer = JsonPeerLoaded(session, params["peer"]);
+		const auto saved = parent
+			? parent->monoforum()
+			: &data.savedMessages();
+		const auto list = (!offset && saved && sublistPeer)
+			? saved->sublistLoaded(sublistPeer)
+			: nullptr;
+		if (list) {
+			const auto maxId = MsgId(params["max_id"].toInt());
+			if (maxId && list->lastKnownServerMessageId() > maxId) {
+				list->owningHistory()->destroyMessagesBySublist(
+					sublistPeer,
+					maxId);
+			} else {
+				saved->applySublistDeleted(sublistPeer);
+			}
+		}
+		return offset;
+	} else if (method == u"messages.deleteHistory"_q) {
 		auto affected = MTPmessages_AffectedHistory();
 		if (!affected.read(from, till)) {
 			return 0;
@@ -438,12 +542,16 @@ void SendInvoke(
 					call->peer,
 					call->settings);
 			}
-		} else if (IsOwnDeletion(method)) {
-			const auto offset = ApplyOwnDeletion(
-				session,
-				method,
-				callParams,
-				response.reply);
+		} else if (IsOwnDeletion(method)
+			|| (Host::ClassifyAffectedCall(method)
+				== Host::AffectedCall::Read)) {
+			const auto offset = IsOwnDeletion(method)
+				? ApplyOwnDeletion(
+					session,
+					method,
+					callParams,
+					response.reply)
+				: ApplyAffectedRead(session, response.reply, callParams);
 			if (offset > 0) {
 				SendInvoke(
 					session,

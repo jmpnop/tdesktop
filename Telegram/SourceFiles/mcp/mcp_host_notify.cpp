@@ -115,6 +115,28 @@ std::optional<NotifySettingsCall> ReadNotifySettingsCall(
 	};
 }
 
+AffectedCall ClassifyAffectedCall(const QString &method) {
+	const auto is = [&](const char *name) {
+		return (method == QLatin1String(name));
+	};
+	if (is("channels.deleteMessages")
+		|| is("messages.deleteMessages")
+		|| is("messages.deleteHistory")
+		|| is("messages.deleteTopicHistory")
+		|| is("messages.deleteSavedHistory")
+		|| is("channels.deleteParticipantHistory")) {
+		return AffectedCall::Deletion;
+	} else if (is("messages.readHistory")
+		|| is("messages.readMessageContents")
+		|| is("messages.readMentions")
+		|| is("messages.readReactions")
+		|| is("messages.readPollVotes")
+		|| is("messages.unpinAllMessages")) {
+		return AffectedCall::Read;
+	}
+	return AffectedCall::None;
+}
+
 std::optional<MTPFeedSettings> ReadFeedSettingsResult(
 		const QString &method,
 		const QByteArray &reply) {
