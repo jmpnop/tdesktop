@@ -1,7 +1,7 @@
-AppVersion         700600001
+AppVersion         700600002
 AppVersionStrMajor 7.6
-AppVersionStrSmall 7.6a
-AppVersionStr      7.6.0a
+AppVersionStrSmall 7.6b
+AppVersionStr      7.6.0b
 BetaChannel        0
 AlphaVersion       0
-AppVersionOriginal 7.6.1
+AppVersionOriginal 7.6.2
