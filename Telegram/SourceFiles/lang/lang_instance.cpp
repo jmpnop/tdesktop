@@ -28,6 +28,27 @@ constexpr auto kCloudLangPackName = "tdesktop"_cs;
 constexpr auto kCustomLanguage = "#custom"_cs;
 constexpr auto kLangValuesLimit = 20000;
 
+[[nodiscard]] bool IsForkBrandedKey(const QByteArray &key) {
+	static const auto keys = base::flat_set<QByteArray>{
+		"lng_proxy_unsupported",
+		"lng_update_telegram",
+		"lng_message_unsupported",
+		"lng_unsupported_message_text",
+		"lng_unsupported_block_text",
+		"lng_new_version_wrap",
+		"lng_outdated_soon",
+		"lng_outdated_now",
+		"lng_passport_app_out_of_date",
+		"lng_stories_unsupported",
+		"lng_sure_save_language",
+		"lng_tray_icon_text",
+		"lng_mac_menu_show",
+		"lng_group_call_mac_accessibility",
+		"lng_wallet_protection_hardware_unavailable",
+	};
+	return keys.contains(key);
+}
+
 std::vector<QString> PrepareDefaultValues() {
 	auto result = std::vector<QString>();
 	result.reserve(kKeysCount);
@@ -731,6 +752,11 @@ QString Instance::getNonDefaultValue(const QByteArray &key) const {
 }
 
 void Instance::applyValue(const QByteArray &key, const QByteArray &value) {
+	if (!isCustom()
+		&& LanguageIdOrDefault(id()) == DefaultLanguageId()
+		&& IsForkBrandedKey(key)) {
+		return;
+	}
 	_nonDefaultValues[key] = value;
 	ParseKeyValue(key, value, [&](ushort key, QString &&value) {
 		_nonDefaultSet[key] = 1;

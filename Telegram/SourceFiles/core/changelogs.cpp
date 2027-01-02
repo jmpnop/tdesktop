@@ -115,9 +115,7 @@ void Changelogs::addLocalLogs() {
 			lt_version,
 			QString::fromLatin1(AppVersionStr),
 			lt_changes,
-			tr::lng_new_version_minor(tr::now),
-			lt_link,
-			Core::App().changelogLink());
+			tr::lng_new_version_minor(tr::now));
 		addLocalLog(text.trimmed());
 	}
 }
